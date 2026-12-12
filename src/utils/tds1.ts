@@ -1,0 +1,743 @@
+import type { ParsedSaveInfo } from '@/types/module'
+import { hashStringToUint32 } from '@/utils/optimizer'
+
+// v29.1+ 암호화 저장본: "TDS1" + 버전1 + IV16 + HMAC32, 본문 AES-256-CBC -> tds1Unmask -> gzip -> .NET NRBF
+function tds1KeyPrimary(): Uint8Array {
+  const b = new Uint8Array(32)
+  let t = 0x9e3779b1
+  let k = 7
+  for (let i = 0; i < 32; i++, k = (k + 0x83) >>> 0) {
+    t = Math.imul((k ^ t) >>> 0, 0x9e3779b1) >>> 0
+    t = (t ^ (t >>> 15)) >>> 0
+    b[i] = (29 * i + t) & 0xff
+  }
+  return b
+}
+
+function tds1Unmask(data: Uint8Array): Uint8Array {
+  const key = new Uint8Array(32)
+  let a = 0x165667b1
+  for (let i = 0; i < 32; i++) {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = Math.imul(a ^ (a >>> 15), a | 1) >>> 0
+    t = (t ^ ((t + Math.imul(t ^ (t >>> 7), t | 61)) >>> 0)) >>> 0
+    key[i] = (t ^ (t >>> 14)) & 0xff
+  }
+  let h = 0x811c9dc5
+  for (let i = 0; i < 32; i++) {
+    h = Math.imul(h ^ key[i]!, 0x1000193) >>> 0
+  }
+  for (let i = 0, j = 3; i < data.length; i++, j += 5) {
+    h = (key[i & 31]! + Math.imul(h, 0x19660d) + 0x3c6ef35f) >>> 0
+    const x = (key[j & 31]! ^ (h >>> 24) ^ (h >>> 9)) & 0xff
+    const r = (h >>> 6) & 7
+    const c = (h >>> 13) & 0xff
+    const v = data[i]!
+    const rot = ((v << (8 - r)) & 0xfe) | (v >> r)
+    data[i] = ((rot - c) & 0xff) ^ x
+  }
+  return data
+}
+
+// AES-256-CBC 순수 JS 폴백 (HTTP 등 WebCrypto 미지원 환경 대응, PKCS7 패딩 제거)
+function aes256CbcDecryptJs(keyBytes: Uint8Array, iv: Uint8Array, ct: Uint8Array): Uint8Array {
+  const S = new Uint8Array(256)
+  const Si = new Uint8Array(256)
+  let p = 1
+  let q = 1
+  do {
+    p = p ^ ((p << 1) & 0xff) ^ (p & 0x80 ? 0x1b : 0)
+    q ^= q << 1
+    q ^= q << 2
+    q ^= q << 4
+    q &= 0xff
+    if (q & 0x80) q ^= 0x09
+    const x =
+      q ^
+      (((q << 1) | (q >> 7)) & 0xff) ^
+      (((q << 2) | (q >> 6)) & 0xff) ^
+      (((q << 3) | (q >> 5)) & 0xff) ^
+      (((q << 4) | (q >> 4)) & 0xff)
+    S[p] = (x ^ 0x63) & 0xff
+  } while (p !== 1)
+  S[0] = 0x63
+  for (let i = 0; i < 256; i++) Si[S[i]!] = i
+
+  const xt = (a: number) => ((a << 1) ^ (a & 0x80 ? 0x1b : 0)) & 0xff
+  const mul = (a: number, b: number) => {
+    let r = 0
+    while (b) {
+      if (b & 1) r ^= a
+      a = xt(a)
+      b >>= 1
+    }
+    return r
+  }
+
+  const w = new Uint8Array(240)
+  w.set(keyBytes)
+  let rcon = 1
+  for (let i = 32; i < 240; i += 4) {
+    let t0 = w[i - 4]!
+    let t1 = w[i - 3]!
+    let t2 = w[i - 2]!
+    let t3 = w[i - 1]!
+    if (i % 32 === 0) {
+      const tmp = t0
+      t0 = S[t1]! ^ rcon
+      t1 = S[t2]!
+      t2 = S[t3]!
+      t3 = S[tmp]!
+      rcon = xt(rcon)
+    } else if (i % 32 === 16) {
+      t0 = S[t0]!
+      t1 = S[t1]!
+      t2 = S[t2]!
+      t3 = S[t3]!
+    }
+    w[i] = w[i - 32]! ^ t0
+    w[i + 1] = w[i - 31]! ^ t1
+    w[i + 2] = w[i - 30]! ^ t2
+    w[i + 3] = w[i - 29]! ^ t3
+  }
+
+  const out = new Uint8Array(ct.length)
+  const st = new Uint8Array(16)
+  const tmp = new Uint8Array(16)
+  let prev = iv
+
+  for (let off = 0; off < ct.length; off += 16) {
+    for (let i = 0; i < 16; i++) st[i] = ct[off + i]! ^ w[224 + i]!
+    for (let r = 13; r >= 0; r--) {
+      for (let c = 0; c < 4; c++) {
+        for (let rr = 0; rr < 4; rr++) {
+          tmp[((c + rr) % 4) * 4 + rr] = st[c * 4 + rr]!
+        }
+      }
+      for (let i = 0; i < 16; i++) st[i] = Si[tmp[i]!]! ^ w[r * 16 + i]!
+      if (r > 0) {
+        for (let c = 0; c < 4; c++) {
+          const a0 = st[c * 4]!
+          const a1 = st[c * 4 + 1]!
+          const a2 = st[c * 4 + 2]!
+          const a3 = st[c * 4 + 3]!
+          st[c * 4] = mul(a0, 14) ^ mul(a1, 11) ^ mul(a2, 13) ^ mul(a3, 9)
+          st[c * 4 + 1] = mul(a0, 9) ^ mul(a1, 14) ^ mul(a2, 11) ^ mul(a3, 13)
+          st[c * 4 + 2] = mul(a0, 13) ^ mul(a1, 9) ^ mul(a2, 14) ^ mul(a3, 11)
+          st[c * 4 + 3] = mul(a0, 11) ^ mul(a1, 13) ^ mul(a2, 9) ^ mul(a3, 14)
+        }
+      }
+    }
+    for (let i = 0; i < 16; i++) out[off + i] = st[i]! ^ prev[i]!
+    prev = ct.subarray(off, off + 16)
+  }
+
+  const pad = out[out.length - 1] ?? 0
+  if (!(pad >= 1 && pad <= 16)) {
+    throw new Error('TDS1 저장본 복호화 실패 (패딩 오류)')
+  }
+  return out.subarray(0, out.length - pad)
+}
+
+export function isTds1Save(u8: Uint8Array): boolean {
+  return (
+    u8.length >= 53 &&
+    u8[0] === 0x54 &&
+    u8[1] === 0x44 &&
+    u8[2] === 0x53 &&
+    u8[3] === 0x31 &&
+    u8[4] === 1
+  )
+}
+
+export function isNrbfBuffer(u8: Uint8Array): boolean {
+  return (
+    u8.length >= 17 &&
+    u8[0] === 0x00 &&
+    u8[1] === 0x01 &&
+    u8[2] === 0x00 &&
+    u8[3] === 0x00 &&
+    u8[4] === 0x00
+  )
+}
+
+async function tds1Decrypt(u8: Uint8Array): Promise<Uint8Array> {
+  const iv = u8.slice(5, 21)
+  const ct = u8.slice(53)
+  let plain: Uint8Array
+  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+    try {
+      const keyBytes = tds1KeyPrimary()
+      const key = await window.crypto.subtle.importKey(
+        'raw',
+        keyBytes.buffer as ArrayBuffer,
+        { name: 'AES-CBC' },
+        false,
+        ['decrypt'],
+      )
+      plain = new Uint8Array(
+        await window.crypto.subtle.decrypt(
+          { name: 'AES-CBC', iv: iv.buffer as ArrayBuffer },
+          key,
+          ct.buffer as ArrayBuffer,
+        ),
+      )
+    } catch {
+      plain = new Uint8Array(aes256CbcDecryptJs(tds1KeyPrimary(), iv, ct))
+    }
+  } else {
+    plain = new Uint8Array(aes256CbcDecryptJs(tds1KeyPrimary(), iv, ct))
+  }
+  return tds1Unmask(plain)
+}
+
+export async function normalizeInputBuffer(
+  arrayBuffer: ArrayBuffer,
+): Promise<{ buffer: ArrayBuffer; steps: string[] }> {
+  let u8: Uint8Array = new Uint8Array(arrayBuffer)
+  const steps: string[] = []
+  let current = arrayBuffer
+
+  if (u8.length >= 2 && isTds1Save(u8)) {
+    u8 = await tds1Decrypt(u8)
+    current = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer
+    steps.push('TDS1 복호화')
+  }
+
+  if (u8.length >= 2 && u8[0] === 0x1f && u8[1] === 0x8b) {
+    if (typeof DecompressionStream !== 'undefined') {
+      const ds = new DecompressionStream('gzip')
+      const stream = new Blob([current]).stream().pipeThrough(ds)
+      current = await new Response(stream).arrayBuffer()
+      steps.push('Gzip 해제')
+    } else {
+      throw new Error('이 브라우저는 gzip 해제(DecompressionStream)를 지원하지 않습니다.')
+    }
+  }
+
+  return { buffer: current, steps }
+}
+
+// .NET BinaryFormatter (NRBF) 파서
+export function parseNrbfRoot(arrayBuffer: ArrayBuffer): Record<string, unknown> | null {
+  const dataView = new DataView(arrayBuffer)
+  const u8 = new Uint8Array(arrayBuffer)
+  const decoder = new TextDecoder('utf-8')
+  const RT = {
+    Header: 0,
+    ClassWithId: 1,
+    SysMembers: 2,
+    Members: 3,
+    SysMembersTypes: 4,
+    MembersTypes: 5,
+    String: 6,
+    BinaryArray: 7,
+    PrimTyped: 8,
+    Ref: 9,
+    Null: 10,
+    End: 11,
+    Lib: 12,
+    Null256: 13,
+    NullN: 14,
+    ArrPrim: 15,
+    ArrObj: 16,
+    ArrStr: 17,
+  } as const
+  const BT = {
+    Primitive: 0,
+    String: 1,
+    Object: 2,
+    SystemClass: 3,
+    Class: 4,
+    ObjectArray: 5,
+    StringArray: 6,
+    PrimitiveArray: 7,
+  } as const
+
+  class Reader {
+    off = 0
+    constructor(
+      readonly u8a: Uint8Array,
+      readonly dv: DataView,
+    ) {}
+    eof() {
+      return this.off >= this.u8a.length
+    }
+    u8() {
+      return this.u8a[this.off++]!
+    }
+    i32() {
+      const v = this.dv.getInt32(this.off, true)
+      this.off += 4
+      return v
+    }
+    u16() {
+      const v = this.dv.getUint16(this.off, true)
+      this.off += 2
+      return v
+    }
+    u32() {
+      const v = this.dv.getUint32(this.off, true)
+      this.off += 4
+      return v
+    }
+    i64() {
+      const v = this.dv.getBigInt64(this.off, true)
+      this.off += 8
+      return v
+    }
+    f32() {
+      const v = this.dv.getFloat32(this.off, true)
+      this.off += 4
+      return v
+    }
+    f64() {
+      const v = this.dv.getFloat64(this.off, true)
+      this.off += 8
+      return v
+    }
+    read7() {
+      let c = 0
+      let s = 0
+      let b = 0
+      do {
+        b = this.u8()
+        c |= (b & 0x7f) << s
+        s += 7
+      } while (b & 0x80)
+      return c
+    }
+    str() {
+      const len = this.read7()
+      const s = decoder.decode(this.u8a.subarray(this.off, this.off + len))
+      this.off += len
+      return s
+    }
+  }
+
+  interface ClassMeta {
+    name: string
+    names: string[]
+    bts: number[]
+    ais: unknown[]
+  }
+
+  class Parser {
+    rootId: number | null = null
+    objects = new Map<number, unknown>()
+    meta = new Map<number, ClassMeta>()
+    constructor(readonly r: Reader) {}
+
+    parse(): unknown {
+      while (!this.r.eof()) {
+        const v = this.rec() as { __end?: boolean } | null
+        if (v && v.__end) break
+      }
+      return this.rootId !== null ? (this.objects.get(this.rootId) ?? null) : null
+    }
+
+    rec(): unknown {
+      const t = this.r.u8()
+      switch (t) {
+        case RT.Header:
+          this.rootId = this.r.i32()
+          this.r.i32()
+          this.r.i32()
+          this.r.i32()
+          return null
+        case RT.Lib:
+          this.r.i32()
+          this.r.str()
+          return null
+        case RT.String: {
+          const id = this.r.i32()
+          const s = this.r.str()
+          this.objects.set(id, s)
+          return s
+        }
+        case RT.MembersTypes:
+          return this.classMembers(false)
+        case RT.SysMembersTypes:
+          return this.classMembers(true)
+        case RT.ClassWithId:
+          return this.classWithId()
+        case RT.ArrPrim:
+          return this.arrPrim()
+        case RT.ArrObj:
+        case RT.ArrStr:
+          return this.arrObj()
+        case RT.BinaryArray:
+          return this.binArr()
+        case RT.PrimTyped:
+          return this.prim(this.r.u8())
+        case RT.Ref:
+          return { __ref: this.r.i32() }
+        case RT.Null:
+          return null
+        case RT.Null256:
+          return { __nulls: this.r.u8() }
+        case RT.NullN:
+          return { __nulls: this.r.i32() }
+        case RT.End:
+          return { __end: true }
+        case RT.SysMembers:
+        case RT.Members:
+          return this.classLegacy(t === RT.SysMembers)
+        default:
+          throw new Error(`NRBF 미지원 레코드: ${t}`)
+      }
+    }
+
+    classLegacy(isSys: boolean) {
+      const id = this.r.i32()
+      const name = this.r.str()
+      const cnt = this.r.i32()
+      const names: string[] = []
+      for (let i = 0; i < cnt; i++) names.push(this.r.str())
+      if (!isSys) this.r.i32()
+      const obj: Record<string, unknown> = { __class: name }
+      this.objects.set(id, obj)
+      this.meta.set(id, {
+        name,
+        names,
+        bts: names.map(() => BT.Object),
+        ais: names.map(() => null),
+      })
+      for (let i = 0; i < cnt; i++) obj[names[i]!] = this.rec()
+      return obj
+    }
+
+    classMembers(isSys: boolean) {
+      const id = this.r.i32()
+      const name = this.r.str()
+      const cnt = this.r.i32()
+      const names: string[] = []
+      const bts: number[] = []
+      const ais: unknown[] = []
+      for (let i = 0; i < cnt; i++) names.push(this.r.str())
+      for (let i = 0; i < cnt; i++) bts.push(this.r.u8())
+      for (let i = 0; i < cnt; i++) ais.push(this.ai(bts[i]!))
+      if (!isSys) this.r.i32()
+      const obj: Record<string, unknown> = { __class: name }
+      this.objects.set(id, obj)
+      this.meta.set(id, { name, names, bts, ais })
+      for (let i = 0; i < cnt; i++) obj[names[i]!] = this.member(bts[i]!, ais[i])
+      return obj
+    }
+
+    classWithId() {
+      const id = this.r.i32()
+      const mid = this.r.i32()
+      const m = this.meta.get(mid)
+      if (!m) throw new Error(`NRBF 메타데이터 누락: ${mid}`)
+      const obj: Record<string, unknown> = { __class: m.name }
+      this.objects.set(id, obj)
+      for (let i = 0; i < m.names.length; i++) {
+        obj[m.names[i]!] = this.member(m.bts[i]!, m.ais[i])
+      }
+      return obj
+    }
+
+    arrPrim() {
+      const id = this.r.i32()
+      const len = this.r.i32()
+      const pt = this.r.u8()
+      const a = new Array<unknown>(len)
+      for (let i = 0; i < len; i++) a[i] = this.prim(pt)
+      this.objects.set(id, a)
+      return a
+    }
+
+    arrObj() {
+      const id = this.r.i32()
+      const len = this.r.i32()
+      const a = this.readObjArray(len)
+      this.objects.set(id, a)
+      return a
+    }
+
+    binArr() {
+      const id = this.r.i32()
+      const arrayType = this.r.u8()
+      const rank = this.r.i32()
+      const lens: number[] = []
+      for (let i = 0; i < rank; i++) lens.push(this.r.i32())
+      if (arrayType === 3 || arrayType === 4 || arrayType === 5) {
+        for (let i = 0; i < rank; i++) this.r.i32()
+      }
+      const bt = this.r.u8()
+      const ai = this.ai(bt)
+      const total = lens.reduce((x, y) => x * y, 1)
+      const a = this.readObjArray(total, () => this.member(bt, ai))
+      this.objects.set(id, a)
+      return a
+    }
+
+    readObjArray(len: number, read: () => unknown = () => this.rec()) {
+      const out: unknown[] = []
+      for (let i = 0; i < len; i++) {
+        const v = read() as { __nulls?: number } | null
+        if (v && typeof v === 'object' && Number.isInteger(v.__nulls)) {
+          const nulls = v.__nulls!
+          for (let k = 0; k < nulls; k++) out.push(null)
+          i += nulls - 1
+        } else {
+          out.push(v)
+        }
+      }
+      return out
+    }
+
+    ai(bt: number): unknown {
+      if (bt === BT.Primitive || bt === BT.PrimitiveArray) return this.r.u8()
+      if (bt === BT.SystemClass) return this.r.str()
+      if (bt === BT.Class) return { typeName: this.r.str(), libId: this.r.i32() }
+      return null
+    }
+
+    member(bt: number, ai: unknown): unknown {
+      if (bt === BT.Primitive) return this.prim(ai as number)
+      return this.rec()
+    }
+
+    prim(pt: number): unknown {
+      switch (pt) {
+        case 0:
+          return null
+        case 1:
+          return this.r.u8() !== 0
+        case 2:
+          return this.r.u8()
+        case 3:
+          return String.fromCharCode(this.r.u16())
+        case 5:
+          return { __decimal: [this.r.u32(), this.r.u32(), this.r.u32(), this.r.u32()] }
+        case 6:
+          return this.r.f64()
+        case 7: {
+          const v = this.r.dv.getInt16(this.r.off, true)
+          this.r.off += 2
+          return v
+        }
+        case 8:
+          return this.r.i32()
+        case 9:
+          return this.r.i64()
+        case 10: {
+          const v = this.r.u8()
+          return v > 127 ? v - 256 : v
+        }
+        case 11:
+          return this.r.f32()
+        case 12:
+          return this.r.i64()
+        case 13: {
+          const v = this.r.dv.getBigUint64(this.r.off, true)
+          this.r.off += 8
+          return v
+        }
+        case 14:
+          return this.r.u16()
+        case 15:
+          return this.r.u32()
+        case 16: {
+          const v = this.r.dv.getBigUint64(this.r.off, true)
+          this.r.off += 8
+          return v
+        }
+        case 17:
+          return null
+        case 18:
+          return this.rec()
+        default:
+          throw new Error(`NRBF 미지원 원시 타입: ${pt}`)
+      }
+    }
+  }
+
+  const p = new Parser(new Reader(u8, dataView))
+  const root = p.parse()
+  if (!root || typeof root !== 'object') return null
+
+  const seen = new Set<unknown>()
+  const stack = new Set<number>()
+  function resolve(v: unknown): unknown {
+    if (!v || typeof v !== 'object') return v
+    if (Array.isArray(v)) {
+      if (seen.has(v)) return v
+      seen.add(v)
+      for (let i = 0; i < v.length; i++) v[i] = resolve(v[i])
+      return v
+    }
+    const obj = v as Record<string, unknown>
+    if (Object.keys(obj).length === 1 && Object.prototype.hasOwnProperty.call(obj, '__ref')) {
+      const id = obj.__ref
+      if (typeof id !== 'number' || !Number.isInteger(id) || stack.has(id)) return obj
+      const target = p.objects.get(id)
+      if (target === undefined) return obj
+      stack.add(id)
+      const out = resolve(target)
+      stack.delete(id)
+      return out
+    }
+    if (seen.has(obj)) return obj
+    seen.add(obj)
+    for (const k of Object.keys(obj)) obj[k] = resolve(obj[k])
+    return obj
+  }
+
+  return resolve(root) as Record<string, unknown>
+}
+
+function formatSummaryValue(val: unknown): unknown {
+  if (typeof val === 'bigint') return val.toString()
+  if (val && typeof val === 'object') {
+    const obj = val as Record<string, unknown>
+    if (obj.s0 != null && obj.s1 != null && obj.s2 != null && obj.s3 != null) {
+      return {
+        s0: Number(obj.s0) >>> 0,
+        s1: Number(obj.s1) >>> 0,
+        s2: Number(obj.s2) >>> 0,
+        s3: Number(obj.s3) >>> 0,
+      }
+    }
+    if (Array.isArray(val)) return `[Array(${val.length})]`
+    if (Array.isArray(obj._items)) return `[List(${obj._size ?? obj._items.length})]`
+    return `{Object(${Object.keys(obj).length} keys)}`
+  }
+  return val
+}
+
+export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
+  const rawBuf = await file.arrayBuffer()
+  const { buffer: normBuf, steps } = await normalizeInputBuffer(rawBuf)
+  const normU8 = new Uint8Array(normBuf)
+
+  let parsedObj: Record<string, unknown> | null = null
+  let method = ''
+  let rawTextPreview = ''
+
+  if (isNrbfBuffer(normU8)) {
+    parsedObj = parseNrbfRoot(normBuf)
+    method = steps.length ? `${steps.join(' → ')} → NRBF` : 'NRBF 바이너리'
+  } else {
+    const text = new TextDecoder('utf-8').decode(normU8)
+    rawTextPreview = text
+    try {
+      const json = JSON.parse(text)
+      if (json && typeof json === 'object') {
+        parsedObj = json as Record<string, unknown>
+        method = steps.length ? `${steps.join(' → ')} → JSON` : 'Plain JSON'
+      }
+    } catch {
+      // ignore
+    }
+    if (!parsedObj) {
+      try {
+        const json = JSON.parse(atob(text.trim()))
+        if (json && typeof json === 'object') {
+          parsedObj = json as Record<string, unknown>
+          method = 'Base64 JSON'
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  if (!parsedObj) {
+    throw new Error('지원하지 않는 파일 형식입니다. playerInfo.dat 또는 JSON 파일을 올려주세요.')
+  }
+
+  // 1) Extract Unity Xorshift128 moduleRandom state (s0~s3)
+  const mr = parsedObj.moduleRandom as Record<string, unknown> | undefined
+  let hasRealRngState = false
+  let seed = ''
+  if (mr && typeof mr === 'object' && mr.s0 != null && mr.s1 != null && mr.s2 != null && mr.s3 != null) {
+    const s0 = Number(mr.s0) >>> 0
+    const s1 = Number(mr.s1) >>> 0
+    const s2 = Number(mr.s2) >>> 0
+    const s3 = Number(mr.s3) >>> 0
+    if (s0 || s1 || s2 || s3) {
+      seed = `${s0},${s1},${s2},${s3}`
+      hasRealRngState = true
+    }
+  }
+
+  // 2) Extract modulePity
+  const rawPity = parsedObj.modulePity ?? parsedObj.ModulePity
+  const pity =
+    rawPity != null && !Number.isNaN(Number(rawPity))
+      ? Math.max(0, Math.min(149, Math.floor(Number(rawPity))))
+      : null
+
+  // 3) Fallback seed for plain JSON files
+  const interestingKeys = Object.keys(parsedObj).filter((k) =>
+    /mod|seed|rng|pity|pull|ban|gacha|roll|epic|gems|version/i.test(k),
+  )
+  if (!hasRealRngState) {
+    const seedKey = interestingKeys.find(
+      (k) => /seed|rng/i.test(k) && typeof parsedObj[k] !== 'object',
+    )
+    if (seedKey && parsedObj[seedKey] != null) {
+      seed = String(parsedObj[seedKey])
+    } else {
+      seed = `DAT-${hashStringToUint32(rawTextPreview.slice(0, 4096) || file.name, file.size)
+        .toString(16)
+        .toUpperCase()}`
+    }
+  }
+
+  const priorityKeys = [
+    'versionNumber',
+    'dataVersion',
+    'gems',
+    'moduleTickets',
+    'moduleRandom',
+    'modulePity',
+    'moduleRarePity',
+    'armorSubstatBans',
+    'cannonSubstatBans',
+    'generatorSubstatBans',
+    'coreSubstatBans',
+    'totalGemsSpentOnModules',
+    'commonModulesObtained',
+    'rareModulesObtained',
+    'epicModulesObtained',
+  ]
+  const summaryObj: Record<string, unknown> = {}
+  for (const k of priorityKeys) {
+    if (Object.prototype.hasOwnProperty.call(parsedObj, k)) {
+      summaryObj[k] = formatSummaryValue(parsedObj[k])
+    }
+  }
+  for (const k of interestingKeys) {
+    if (Object.keys(summaryObj).length >= 25) break
+    if (!Object.prototype.hasOwnProperty.call(summaryObj, k)) {
+      summaryObj[k] = formatSummaryValue(parsedObj[k])
+    }
+  }
+
+  const gemsVal = parsedObj.gems ?? parsedObj.Gems
+  const gems = gemsVal != null && !Number.isNaN(Number(gemsVal)) ? Number(gemsVal) : null
+  const verVal = parsedObj.versionNumber ?? parsedObj.VersionNumber
+  const versionNumber = verVal != null && !Number.isNaN(Number(verVal)) ? Number(verVal) : null
+
+  const summaryText =
+    `파싱 방식: ${method} · 전체 키 ${Object.keys(parsedObj).length}개\n` +
+    (hasRealRngState ? `실제 moduleRandom 상태(s0~s3) 및 천장(${pity ?? 0}) 자동 적용됨\n` : '') +
+    JSON.stringify(summaryObj, null, 2)
+
+  return {
+    fileName: file.name,
+    fileSize: file.size,
+    method,
+    totalKeys: Object.keys(parsedObj).length,
+    hasRealRngState,
+    seed,
+    pity,
+    gems,
+    versionNumber,
+    summaryText,
+  }
+}
