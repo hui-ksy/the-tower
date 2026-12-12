@@ -39,7 +39,7 @@ __screenshots__/
 *.timestamp-*-*.mjs
 
 # Local reference & save files
-reference.html
+reference/reference.html
 *.dat
 *.iml
 /reference

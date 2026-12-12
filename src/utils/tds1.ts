@@ -793,6 +793,7 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
     coins: pickLooseNum(parsedObj.coins ?? parsedObj.Coins),
     stones: pickLooseNum(parsedObj.stones ?? parsedObj.Stones),
     researchLevels: toNumArray(parsedObj.researchLevel ?? parsedObj.ResearchLevel),
+    labSpeedUpSpeed: toNumArray(parsedObj.labSpeedUpSpeed ?? parsedObj.LabSpeedUpSpeed),
     uwUnlocked: toBoolArray(parsedObj.ultimateWeaponUnlocked ?? parsedObj.UltimateWeaponUnlocked),
     uwLevels: toNumArray(parsedObj.ultimateWeaponLevel ?? parsedObj.UltimateWeaponLevel),
     workshopAttack: toNumArray(parsedObj.upgradeWorkshopLevel ?? parsedObj.UpgradeWorkshopLevel),

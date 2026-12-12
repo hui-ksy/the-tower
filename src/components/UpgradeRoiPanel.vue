@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { RoiGoal, SaveProgressData } from '@/types/module'
 import {
   computeLabRecommendations,
@@ -13,19 +13,41 @@ const props = defineProps<{
 }>()
 
 const goal = ref<RoiGoal>('eecon')
+const BOOST_OPTIONS = [1, 1.5, 2, 3, 4, 5, 6, 7, 8] as const
+
+function detectInitialBoost(speeds: number[]): number {
+  const active = speeds.filter((v) => v >= 1)
+  if (!active.length) return 1
+  const sorted = [...active].sort((a, b) => a - b)
+  const med = sorted[Math.floor(sorted.length / 2)] ?? 1
+  return BOOST_OPTIONS.reduce((best, cur) =>
+    Math.abs(cur - med) < Math.abs(best - med) ? cur : best,
+  )
+}
+
+const cellBoost = ref<number>(detectInitialBoost(props.progress.labSpeedUpSpeed))
+
+watch(
+  () => props.progress.labSpeedUpSpeed,
+  (speeds) => {
+    cellBoost.value = detectInitialBoost(speeds)
+  },
+)
 
 const GOALS: Array<{ id: RoiGoal; label: string; desc: string }> = [
   { id: 'eecon', label: '코인/경제 (eEcon)', desc: '코인·셀 파밍 효율을 최우선으로 추천합니다.' },
   { id: 'ehp', label: '생존/체력 (eHP)', desc: '체력·방어·장벽·웨이브 연장 효율을 최우선으로 추천합니다.' },
-  { id: 'edamage', label: '공격력 (eDamage)', desc: '공격 속도·치명타·UW 대미지 효율을 최우선으로 추천합니다.' },
+  { id: 'edamage', label: '공격력 (eDamage)', desc: '공격 속도·치명타·궁극무기 대미지 효율을 최우선으로 추천합니다.' },
 ]
 
 const currentGoalInfo = computed(() => GOALS.find((g) => g.id === goal.value)!)
 const labSpeedLv = computed(() => props.progress.researchLevels[36] ?? 0)
+const labSpeedMult = computed(() => 1 + labSpeedLv.value * 0.02)
+const totalLabMult = computed(() => labSpeedMult.value * cellBoost.value)
 const unlockedUwCount = computed(() => props.progress.uwUnlocked.filter(Boolean).length)
 
 const uwRecs = computed(() => computeUwRecommendations(props.progress, goal.value))
-const labRecs = computed(() => computeLabRecommendations(props.progress, goal.value))
+const labRecs = computed(() => computeLabRecommendations(props.progress, goal.value, cellBoost.value))
 const wsRecs = computed(() => computeWorkshopRecommendations(props.progress, goal.value))
 
 function tierLabel(tier: 'S' | 'A' | 'B'): string {
@@ -41,7 +63,7 @@ function tierLabel(tier: 'S' | 'A' | 'B'): string {
     <section class="card-surface roi-header">
       <div class="roi-top">
         <div>
-          <h2 class="roi-title">연구 · 워크샵 · UW 업그레이드 효율 추천</h2>
+          <h2 class="roi-title">연구 · 워크샵 · 궁극무기 업그레이드 효율 추천</h2>
           <p class="roi-sub">{{ currentGoalInfo.desc }}</p>
         </div>
 
@@ -67,10 +89,13 @@ function tierLabel(tier: 'S' | 'A' | 'B'): string {
           보유 스톤 <strong class="mono text-emerald">{{ formatCompactNumber(progress.stones) }}</strong>
         </span>
         <span class="res-chip">
-          연구 속도 <strong class="mono text-indigo">Lv.{{ labSpeedLv }}</strong>
+          연구 속도 <strong class="mono text-indigo">Lv.{{ labSpeedLv }} (×{{ labSpeedMult.toFixed(2) }})</strong>
         </span>
         <span class="res-chip">
-          해금 UW <strong class="mono text-sky">{{ unlockedUwCount }}종</strong>
+          총 연구 배속 <strong class="mono text-sky">×{{ totalLabMult.toFixed(2) }}</strong>
+        </span>
+        <span class="res-chip">
+          해금 궁극무기 <strong class="mono text-sky">{{ unlockedUwCount }}종</strong>
         </span>
       </div>
     </section>
@@ -81,14 +106,14 @@ function tierLabel(tier: 'S' | 'A' | 'B'): string {
       <section class="card-surface roi-card">
         <div class="card-head">
           <div>
-            <h3 class="card-title">궁극의 무기 (UW) 스톤 효율</h3>
+            <h3 class="card-title">궁극무기 스톤 효율</h3>
             <p class="card-sub">실제 다음 레벨 스톤 비용 대비 상승률 기준</p>
           </div>
           <span class="count-pill">{{ uwRecs.length }}개 항목</span>
         </div>
 
         <div v-if="uwRecs.length === 0" class="empty-msg">
-          현재 목표에 해당하는 해금된 UW 업그레이드가 없습니다.
+          현재 목표에 해당하는 해금된 궁극무기 업그레이드가 없습니다.
         </div>
         <div v-else class="rec-list">
           <div v-for="(item, idx) in uwRecs" :key="item.id" class="rec-row">
@@ -107,7 +132,10 @@ function tierLabel(tier: 'S' | 'A' | 'B'): string {
               </div>
               <div v-if="item.note" class="rec-note">⚠ {{ item.note }}</div>
             </div>
-            <div class="rec-cost mono">{{ item.costText }}</div>
+            <div class="rec-cost-col">
+              <div class="rec-cost mono">{{ item.costText }}</div>
+              <span v-if="item.affordable" class="affordable-pill">즉시 가능</span>
+            </div>
           </div>
         </div>
       </section>
@@ -117,9 +145,22 @@ function tierLabel(tier: 'S' | 'A' | 'B'): string {
         <div class="card-head">
           <div>
             <h3 class="card-title">연구 (Lab) 효율 추천</h3>
-            <p class="card-sub">현재 연구 속도(Lv.{{ labSpeedLv }}) 반영 예상 시간 대비 효율</p>
+            <p class="card-sub">
+              연구 속도 ×{{ labSpeedMult.toFixed(2) }} · 셀 {{ cellBoost }}배속 (총 ×{{ totalLabMult.toFixed(2) }}) 반영
+            </p>
           </div>
-          <span class="count-pill">{{ labRecs.length }}개 항목</span>
+          <div class="boost-group" role="group" aria-label="연구 셀 배속">
+            <button
+              v-for="b in BOOST_OPTIONS"
+              :key="b"
+              type="button"
+              class="boost-btn mono"
+              :class="{ active: cellBoost === b }"
+              @click="cellBoost = b"
+            >
+              {{ b }}x
+            </button>
+          </div>
         </div>
 
         <div v-if="labRecs.length === 0" class="empty-msg">
@@ -142,7 +183,10 @@ function tierLabel(tier: 'S' | 'A' | 'B'): string {
                 <span class="gain-pill mono">+{{ item.gainPct.toFixed(1) }}%</span>
               </div>
             </div>
-            <div class="rec-cost mono">{{ item.costText }}</div>
+            <div class="rec-cost-col">
+              <div class="rec-cost mono">{{ item.costText }}</div>
+              <span v-if="item.affordable" class="affordable-pill">즉시 가능</span>
+            </div>
           </div>
         </div>
       </section>
@@ -460,6 +504,14 @@ function tierLabel(tier: 'S' | 'A' | 'B'): string {
   color: var(--text-secondary);
 }
 
+.rec-cost-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .rec-cost {
   font-size: 11px;
   font-weight: 600;
@@ -467,6 +519,49 @@ function tierLabel(tier: 'S' | 'A' | 'B'): string {
   white-space: nowrap;
   flex-shrink: 0;
   padding-top: 2px;
+}
+
+.affordable-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+
+.boost-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-inner);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.boost-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.boost-btn:hover {
+  color: #ffffff;
+}
+
+.boost-btn.active {
+  background: #4f46e5;
+  color: #ffffff;
 }
 
 .empty-msg {

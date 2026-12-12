@@ -73,6 +73,7 @@ export interface SaveProgressData {
   coins: number | null
   stones: number | null
   researchLevels: number[]
+  labSpeedUpSpeed: number[]
   uwUnlocked: boolean[]
   uwLevels: number[]
   workshopAttack: number[]
@@ -112,6 +113,7 @@ export interface UpgradeRecommendation {
   currentValueText: string
   nextValueText: string
   costText: string
+  affordable?: boolean
   gainPct: number
   score: number
   tier: 'S' | 'A' | 'B'

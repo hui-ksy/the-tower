@@ -1,5 +1,50 @@
+import labTablesRaw from '@/data/labTables.json'
 import uwTablesRaw from '@/data/uwTables.json'
 import type { RoiGoal, SaveProgressData, UpgradeRecommendation } from '@/types/module'
+
+type LabTableRow = [number, number, number, string] // [level, timeSeconds, costCoins, value]
+interface LabTableEntry {
+  maxLevel: number
+  rows: LabTableRow[]
+}
+const LAB_TABLES = labTablesRaw as unknown as Record<string, LabTableEntry>
+
+function getLabRow(key: string, level: number): LabTableRow | null {
+  const entry = LAB_TABLES[key]
+  if (!entry) return null
+  return entry.rows.find((r) => r[0] === level) ?? null
+}
+
+function getExactLabSpeedMult(labSpeedLv: number): number {
+  if (labSpeedLv <= 0) return 1
+  const row = getLabRow('Lab Speed', labSpeedLv)
+  if (row) {
+    const v = parseFloat(row[3])
+    if (Number.isFinite(v) && v > 0) return v
+  }
+  return 1 + labSpeedLv * 0.02
+}
+
+function getExactLabCoinDiscountRatio(discountLv: number): number {
+  if (discountLv <= 0) return 0
+  const row = getLabRow('Labs Coin Discount', discountLv)
+  if (row) {
+    const v = parseFloat(row[3].replace('%', ''))
+    if (Number.isFinite(v) && v >= 0) return Math.min(0.9, v / 100)
+  }
+  return Math.min(0.3, discountLv * 0.003)
+}
+
+function formatDurationSeconds(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return '즉시'
+  const totalMin = Math.max(1, Math.round(sec / 60))
+  const days = Math.floor(totalMin / 1440)
+  const hours = Math.floor((totalMin % 1440) / 60)
+  const mins = totalMin % 60
+  if (days > 0) return hours > 0 ? `${days}일 ${hours}시간` : `${days}일`
+  if (hours > 0) return mins > 0 ? `${hours}시간 ${mins}분` : `${hours}시간`
+  return `${mins}분`
+}
 
 interface UwTableRow {
   val: string
@@ -34,14 +79,13 @@ export function formatCompactNumber(n: number | null): string {
 
 interface LabDef {
   absIdx: number
+  dataKey: string
   name: string
   group: string
   max: number
   goals: Partial<Record<RoiGoal, number>> // impact weight per goal
   stepDesc: (lv: number) => [string, string]
   marginalGainPct: (lv: number) => number
-  baseDays: number
-  growthRate: number
   requireUw?: number
 }
 
@@ -49,363 +93,326 @@ const LAB_DEFS: LabDef[] = [
   // Common / Core progression
   {
     absIdx: 36,
+    dataKey: 'Lab Speed',
     name: '연구 속도',
     group: '핵심',
     max: 99,
     goals: { eecon: 1.15, ehp: 1.15, edamage: 1.15 },
     stepDesc: (lv) => [`×${(1 + lv * 0.02).toFixed(2)}`, `×${(1 + (lv + 1) * 0.02).toFixed(2)}`],
     marginalGainPct: (lv) => (0.02 / (1 + lv * 0.02)) * 100,
-    baseDays: 0.08,
-    growthRate: 1.075,
   },
   {
     absIdx: 83,
+    dataKey: 'Standard Perks Bonus',
     name: '표준 특전 보너스',
     group: '특전',
     max: 25,
     goals: { eecon: 1.5, ehp: 1.6, edamage: 1.4 },
     stepDesc: (lv) => [`+${lv}%`, `+${lv + 1}%`],
-    marginalGainPct: (lv) => (1 / (100 + lv)) * 220, // affects coin, health, def%, dmg simultaneously
-    baseDays: 0.25,
-    growthRate: 1.19,
+    marginalGainPct: (lv) => (1 / (100 + lv)) * 220,
   },
   {
     absIdx: 88,
+    dataKey: 'Improve Trade-off Perks',
     name: '트레이드오프 특전 강화',
     group: '특전',
     max: 10,
     goals: { eecon: 1.45, ehp: 1.35, edamage: 1.1 },
     stepDesc: (lv) => [`+${lv}%`, `+${lv + 1}%`],
     marginalGainPct: (lv) => (1 / (100 + lv)) * 180,
-    baseDays: 0.35,
-    growthRate: 1.28,
   },
 
   // eEcon Labs
   {
     absIdx: 22,
+    dataKey: 'Coins / Kill Bonus',
     name: '코인/처치 보너스',
     group: '경제',
     max: 99,
     goals: { eecon: 1.2 },
     stepDesc: (lv) => [`×${(1 + lv * 0.02).toFixed(2)}`, `×${(1 + (lv + 1) * 0.02).toFixed(2)}`],
     marginalGainPct: (lv) => (0.02 / (1 + lv * 0.02)) * 100,
-    baseDays: 0.07,
-    growthRate: 1.07,
   },
   {
     absIdx: 60,
+    dataKey: 'Golden Tower Bonus',
     name: '황금 타워 보너스',
-    group: 'UW 경제',
+    group: '궁극무기 경제',
     max: 25,
     goals: { eecon: 1.3 },
     stepDesc: (lv) => [`+${(lv * 0.15).toFixed(2)}x`, `+${((lv + 1) * 0.15).toFixed(2)}x`],
     marginalGainPct: (lv) => (0.15 / (10 + lv * 0.15)) * 100,
-    baseDays: 0.25,
-    growthRate: 1.17,
     requireUw: 5,
   },
   {
     absIdx: 61,
+    dataKey: 'Golden Tower Duration',
     name: '황금 타워 지속 시간',
-    group: 'UW 경제',
+    group: '궁극무기 경제',
     max: 20,
     goals: { eecon: 1.4 },
     stepDesc: (lv) => [`+${lv}s`, `+${lv + 1}s`],
     marginalGainPct: (lv) => (1 / (20 + lv)) * 100,
-    baseDays: 0.25,
-    growthRate: 1.18,
     requireUw: 5,
   },
   {
     absIdx: 96,
+    dataKey: 'Black Hole Coin Bonus',
     name: '블랙홀 코인 보너스',
-    group: 'UW 경제',
+    group: '궁극무기 경제',
     max: 20,
     goals: { eecon: 1.85 },
     stepDesc: (lv) => [`×${(1 + lv * 0.5).toFixed(1)}`, `×${(1 + (lv + 1) * 0.5).toFixed(1)}`],
     marginalGainPct: (lv) => (0.5 / (1 + lv * 0.5)) * 100,
-    baseDays: 0.3,
-    growthRate: 1.18,
     requireUw: 7,
   },
   {
     absIdx: 95,
+    dataKey: 'Extra Black Hole',
     name: '추가 블랙홀',
-    group: 'UW 경제',
+    group: '궁극무기 경제',
     max: 1,
     goals: { eecon: 3.0, ehp: 1.2 },
     stepDesc: (lv) => [`${lv + 1}개`, `${lv + 2}개`],
     marginalGainPct: () => 55,
-    baseDays: 4.0,
-    growthRate: 1.0,
     requireUw: 7,
   },
   {
     absIdx: 66,
+    dataKey: 'Death Wave Coin Bonus',
     name: '죽음의 파동 코인 보너스',
-    group: 'UW 경제',
+    group: '궁극무기 경제',
     max: 20,
     goals: { eecon: 1.45 },
     stepDesc: (lv) => [`×${(1.5 + lv * 0.05).toFixed(2)}`, `×${(1.5 + (lv + 1) * 0.05).toFixed(2)}`],
     marginalGainPct: (lv) => (0.05 / (1.5 + lv * 0.05)) * 100,
-    baseDays: 0.25,
-    growthRate: 1.17,
     requireUw: 2,
   },
   {
     absIdx: 190,
+    dataKey: 'Death Wave Cells Bonus',
     name: '죽음의 파동 셀 보너스',
-    group: 'UW 경제',
+    group: '궁극무기 경제',
     max: 20,
     goals: { eecon: 1.45 },
     stepDesc: (lv) => [`×${(1 + lv * 0.1).toFixed(1)}`, `×${(1 + (lv + 1) * 0.1).toFixed(1)}`],
     marginalGainPct: (lv) => (0.1 / (1 + lv * 0.1)) * 100,
-    baseDays: 0.3,
-    growthRate: 1.18,
     requireUw: 2,
   },
   {
     absIdx: 97,
+    dataKey: 'Spotlight Coin Bonus',
     name: '스포트라이트 코인 보너스',
-    group: 'UW 경제',
+    group: '궁극무기 경제',
     max: 20,
     goals: { eecon: 1.55 },
     stepDesc: (lv) => [`×${(1 + lv * 0.1).toFixed(1)}`, `×${(1 + (lv + 1) * 0.1).toFixed(1)}`],
     marginalGainPct: (lv) => (0.1 / (1 + lv * 0.1)) * 100,
-    baseDays: 0.28,
-    growthRate: 1.18,
     requireUw: 8,
   },
   {
     absIdx: 140,
+    dataKey: 'Daily Mission Shards',
     name: '일일 미션 파편',
     group: '모듈 성장',
     max: 50,
     goals: { eecon: 1.15, ehp: 0.9, edamage: 0.9 },
     stepDesc: (lv) => [`+${lv}`, `+${lv + 1}`],
     marginalGainPct: (lv) => (1 / (15 + lv)) * 100,
-    baseDays: 0.2,
-    growthRate: 1.1,
   },
   {
     absIdx: 139,
+    dataKey: 'Reroll Shards',
     name: '리롤 파편',
     group: '모듈 성장',
     max: 100,
     goals: { eecon: 1.0, ehp: 0.9, edamage: 0.9 },
     stepDesc: (lv) => [`+${lv}`, `+${lv + 1}`],
     marginalGainPct: (lv) => (1 / (20 + lv)) * 100,
-    baseDays: 0.15,
-    growthRate: 1.07,
   },
 
   // eHP Labs
   {
     absIdx: 10,
+    dataKey: 'Health',
     name: '체력',
     group: '방어',
     max: 99,
     goals: { ehp: 1.25 },
     stepDesc: (lv) => [`×${(1 + lv * 0.03).toFixed(2)}`, `×${(1 + (lv + 1) * 0.03).toFixed(2)}`],
     marginalGainPct: (lv) => (0.03 / (1 + lv * 0.03)) * 100,
-    baseDays: 0.07,
-    growthRate: 1.07,
   },
   {
     absIdx: 11,
+    dataKey: 'Health Regen',
     name: '체력 재생',
     group: '방어',
     max: 99,
     goals: { ehp: 1.3 },
     stepDesc: (lv) => [`×${(1 + lv * 0.03).toFixed(2)}`, `×${(1 + (lv + 1) * 0.03).toFixed(2)}`],
     marginalGainPct: (lv) => (0.03 / (1 + lv * 0.03)) * 100,
-    baseDays: 0.07,
-    growthRate: 1.07,
   },
   {
     absIdx: 13,
+    dataKey: 'Defense %',
     name: '방어 %',
     group: '방어',
     max: 50,
     goals: { ehp: 1.9 },
     stepDesc: (lv) => [`+${(lv * 0.2).toFixed(1)}%`, `+${((lv + 1) * 0.2).toFixed(1)}%`],
     marginalGainPct: (lv) => {
-      // Near 98% cap, +0.2% defense reduces incoming damage dramatically
       const effDef = Math.min(97.6, 85 + lv * 0.2)
       const before = 100 - effDef
       const after = Math.max(2, before - 0.2)
-      return ((before / after) - 1) * 100
+      return (before / after - 1) * 100
     },
-    baseDays: 0.18,
-    growthRate: 1.15,
   },
   {
     absIdx: 65,
+    dataKey: 'Death Wave Health',
     name: '죽음의 파동 체력',
-    group: 'UW 방어',
+    group: '궁극무기 방어',
     max: 30,
     goals: { ehp: 1.65 },
     stepDesc: (lv) => [`×${(5 + lv * 0.25).toFixed(2)}`, `×${(5 + (lv + 1) * 0.25).toFixed(2)}`],
     marginalGainPct: (lv) => (0.25 / (5 + lv * 0.25)) * 100,
-    baseDays: 0.22,
-    growthRate: 1.15,
     requireUw: 2,
   },
   {
     absIdx: 126,
+    dataKey: 'Wall Health',
     name: '장벽 체력',
     group: '장벽',
     max: 50,
     goals: { ehp: 1.35 },
     stepDesc: (lv) => [`+${lv * 2}%`, `+${(lv + 1) * 2}%`],
     marginalGainPct: (lv) => (2 / (100 + lv * 2)) * 100,
-    baseDays: 0.18,
-    growthRate: 1.09,
   },
   {
     absIdx: 128,
+    dataKey: 'Wall Regen',
     name: '장벽 재생',
     group: '장벽',
     max: 30,
     goals: { ehp: 1.85 },
     stepDesc: (lv) => [`${lv * 10}%`, `${(lv + 1) * 10}%`],
     marginalGainPct: (lv) => (10 / Math.max(10, lv * 10)) * 100,
-    baseDays: 0.35,
-    growthRate: 1.16,
   },
   {
     absIdx: 144,
+    dataKey: 'Wall Fortification',
     name: '장벽 요새화',
     group: '장벽',
     max: 60,
     goals: { ehp: 1.75 },
     stepDesc: (lv) => [`+${lv * 20}%`, `+${(lv + 1) * 20}%`],
     marginalGainPct: (lv) => (20 / (100 + lv * 20)) * 100,
-    baseDays: 0.32,
-    growthRate: 1.11,
   },
   {
     absIdx: 129,
+    dataKey: 'Wall Thorns',
     name: '장벽 가시',
     group: '장벽',
     max: 20,
     goals: { ehp: 1.5 },
     stepDesc: (lv) => [`${lv}%`, `${lv + 1}%`],
     marginalGainPct: (lv) => (1 / Math.max(1, lv)) * 65,
-    baseDays: 0.4,
-    growthRate: 1.2,
   },
   {
     absIdx: 124,
+    dataKey: 'Enemy Attack Level Skip',
     name: '적 공격력 레벨 건너뛰기',
     group: '유틸',
     max: 20,
     goals: { ehp: 1.55, eecon: 1.1 },
     stepDesc: (lv) => [`+${(lv * 0.1).toFixed(1)}%`, `+${((lv + 1) * 0.1).toFixed(1)}%`],
     marginalGainPct: (lv) => (0.1 / (30 + lv * 0.1)) * 450,
-    baseDays: 0.35,
-    growthRate: 1.18,
   },
 
   // eDamage Labs
   {
     absIdx: 1,
+    dataKey: 'Attack Speed',
     name: '공격 속도',
     group: '공격',
     max: 99,
     goals: { edamage: 1.65, ehp: 0.9 },
     stepDesc: (lv) => [`×${(1 + lv * 0.02).toFixed(2)}`, `×${(1 + (lv + 1) * 0.02).toFixed(2)}`],
     marginalGainPct: (lv) => (0.02 / (1 + lv * 0.02)) * 100,
-    baseDays: 0.07,
-    growthRate: 1.07,
   },
   {
     absIdx: 0,
+    dataKey: 'Damage',
     name: '대미지',
     group: '공격',
     max: 99,
     goals: { edamage: 1.35 },
     stepDesc: (lv) => [`×${(1 + lv * 0.02).toFixed(2)}`, `×${(1 + (lv + 1) * 0.02).toFixed(2)}`],
     marginalGainPct: (lv) => (0.02 / (1 + lv * 0.02)) * 100,
-    baseDays: 0.07,
-    growthRate: 1.07,
   },
   {
     absIdx: 2,
+    dataKey: 'Critical Factor',
     name: '치명타 계수',
     group: '공격',
     max: 99,
     goals: { edamage: 1.45 },
     stepDesc: (lv) => [`×${(1 + lv * 0.03).toFixed(2)}`, `×${(1 + (lv + 1) * 0.03).toFixed(2)}`],
     marginalGainPct: (lv) => (0.03 / (1 + lv * 0.03)) * 100,
-    baseDays: 0.08,
-    growthRate: 1.072,
   },
   {
     absIdx: 5,
+    dataKey: 'Super Crit Chance',
     name: '슈퍼 치명타 확률',
     group: '공격',
     max: 50,
     goals: { edamage: 1.15 },
     stepDesc: (lv) => [`+${(lv * 0.1).toFixed(1)}%`, `+${((lv + 1) * 0.1).toFixed(1)}%`],
     marginalGainPct: (lv) => (0.1 / (15 + lv * 0.1)) * 100,
-    baseDays: 0.25,
-    growthRate: 1.13,
   },
   {
     absIdx: 6,
+    dataKey: 'Super Crit Mult',
     name: '슈퍼 치명타 승수',
     group: '공격',
     max: 50,
     goals: { edamage: 1.2 },
     stepDesc: (lv) => [`+${(lv * 0.02).toFixed(2)}x`, `+${((lv + 1) * 0.02).toFixed(2)}x`],
     marginalGainPct: (lv) => (0.02 / (1 + lv * 0.02)) * 100,
-    baseDays: 0.25,
-    growthRate: 1.13,
   },
   {
     absIdx: 63,
+    dataKey: 'Shock Chance',
     name: '충격 확률 (CL)',
-    group: 'UW 공격',
+    group: '궁극무기 공격',
     max: 30,
     goals: { edamage: 1.6 },
     stepDesc: (lv) => [`+${(lv * 0.5).toFixed(1)}%`, `+${((lv + 1) * 0.5).toFixed(1)}%`],
     marginalGainPct: (lv) => (0.5 / (10 + lv * 0.5)) * 100,
-    baseDays: 0.22,
-    growthRate: 1.14,
     requireUw: 0,
   },
   {
     absIdx: 64,
+    dataKey: 'Shock Multiplier',
     name: '충격 배수 (CL)',
-    group: 'UW 공격',
+    group: '궁극무기 공격',
     max: 14,
     goals: { edamage: 1.7 },
     stepDesc: (lv) => [`×${(1 + lv * 0.09).toFixed(2)}`, `×${(1 + (lv + 1) * 0.09).toFixed(2)}`],
     marginalGainPct: (lv) => (0.09 / (1 + lv * 0.09)) * 100,
-    baseDays: 0.3,
-    growthRate: 1.2,
     requireUw: 0,
   },
   {
     absIdx: 125,
+    dataKey: 'Enemy Health Level Skip',
     name: '적 체력 레벨 건너뛰기',
     group: '유틸',
     max: 20,
     goals: { edamage: 1.55 },
     stepDesc: (lv) => [`+${(lv * 0.1).toFixed(1)}%`, `+${((lv + 1) * 0.1).toFixed(1)}%`],
     marginalGainPct: (lv) => (0.1 / (30 + lv * 0.1)) * 450,
-    baseDays: 0.35,
-    growthRate: 1.18,
   },
 ]
-
-function formatDurationDays(days: number): string {
-  if (days < 1 / 24) return `${Math.max(1, Math.round(days * 1440))}분`
-  if (days < 1) return `${(days * 24).toFixed(1)}시간`
-  return `${days.toFixed(1)}일`
-}
 
 function assignTiers(list: UpgradeRecommendation[]): UpgradeRecommendation[] {
   const sorted = [...list].sort((a, b) => b.score - a.score)
@@ -419,9 +426,12 @@ function assignTiers(list: UpgradeRecommendation[]): UpgradeRecommendation[] {
 export function computeLabRecommendations(
   progress: SaveProgressData,
   goal: RoiGoal,
+  cellBoost = 1,
 ): UpgradeRecommendation[] {
   const labSpeedLv = progress.researchLevels[36] ?? 0
-  const speedMult = 1 + labSpeedLv * 0.02
+  const discountLv = progress.researchLevels[35] ?? 0
+  const speedMult = getExactLabSpeedMult(labSpeedLv) * Math.max(1, cellBoost)
+  const coinDiscount = getExactLabCoinDiscountRatio(discountLv)
   const out: UpgradeRecommendation[] = []
 
   for (const lab of LAB_DEFS) {
@@ -429,14 +439,24 @@ export function computeLabRecommendations(
     if (!weight) continue
     if (lab.requireUw !== undefined && !progress.uwUnlocked[lab.requireUw]) continue
 
+    const tableMax = LAB_TABLES[lab.dataKey]?.maxLevel ?? lab.max
+    const maxLv = Math.max(lab.max, tableMax)
     const curLv = Math.max(0, Math.floor(progress.researchLevels[lab.absIdx] ?? 0))
-    if (curLv >= lab.max) continue
+    if (curLv >= maxLv) continue
 
-    const estDays = (lab.baseDays * Math.pow(lab.growthRate, curLv)) / speedMult
+    const nextRow = getLabRow(lab.dataKey, curLv + 1)
+    const rawSec = nextRow ? nextRow[1] : 86400
+    const actualSec = rawSec / speedMult
+    const actualDays = actualSec / 86400
+    const rawCoins = nextRow ? nextRow[2] : 0
+    const discountedCoins = rawCoins > 0 ? Math.round(rawCoins * (1 - coinDiscount)) : 0
+
     const gainPct = lab.marginalGainPct(curLv)
-    // Effective Paths style: marginal % gain per lab-day, weighted by goal
-    const score = (gainPct * weight) / Math.max(0.05, Math.pow(estDays, 0.72))
+    // Exact real duration ROI: marginal % gain per actual lab-day
+    const score = (gainPct * weight) / Math.max(0.015, Math.pow(actualDays, 0.72))
     const [curTxt, nextTxt] = lab.stepDesc(curLv)
+    const timeStr = formatDurationSeconds(actualSec)
+    const coinStr = discountedCoins > 0 ? ` · ${formatCompactNumber(discountedCoins)} 코인` : ''
 
     out.push({
       id: `lab_${lab.absIdx}`,
@@ -444,10 +464,12 @@ export function computeLabRecommendations(
       name: lab.name,
       subLabel: lab.group,
       currentLevel: curLv,
-      maxLevel: lab.max,
+      maxLevel: maxLv,
       currentValueText: curTxt,
       nextValueText: nextTxt,
-      costText: `약 ${formatDurationDays(estDays)}`,
+      costText: `${timeStr}${coinStr}`,
+      affordable:
+        discountedCoins > 0 && progress.coins !== null ? progress.coins >= discountedCoins : undefined,
       gainPct,
       score,
       tier: 'B',
@@ -568,6 +590,7 @@ export function computeUwRecommendations(
         currentValueText: curRow.val,
         nextValueText: nextRow.val,
         costText: `${stoneCost.toLocaleString()} 스톤`,
+        affordable: progress.stones !== null && progress.stones >= stoneCost,
         gainPct,
         score,
         tier: 'B',
