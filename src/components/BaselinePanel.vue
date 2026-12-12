@@ -1,18 +1,62 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
 import { SLOT_MAP } from '@/data/modules'
 import type { BaselineEpic } from '@/types/module'
 
+const MIN_GEMS = 20
+const MAX_GEMS = 200000
+
 const props = defineProps<{
   epics: BaselineEpic[]
-  previewCount: number
+  previewGems: number
   selectedModules: Set<string>
 }>()
 
 const emit = defineEmits<{
-  'update:previewCount': [count: number]
+  'update:previewGems': [gems: number]
 }>()
 
-const COUNTS = [50, 100, 200] as const
+const gemsDraft = ref(String(props.previewGems))
+const previewCount = computed(() => Math.max(1, Math.floor(props.previewGems / 20)))
+
+watch(
+  () => props.previewGems,
+  (val) => {
+    if (String(val) !== gemsDraft.value) {
+      gemsDraft.value = String(val)
+    }
+  },
+)
+
+function clampGems(raw: number): number {
+  if (Number.isNaN(raw)) return 6000
+  return Math.max(MIN_GEMS, Math.min(MAX_GEMS, Math.floor(raw)))
+}
+
+let inputTimer: number | null = null
+function onGemsInput(event: Event) {
+  const valStr = (event.target as HTMLInputElement).value
+  gemsDraft.value = valStr
+  const parsed = parseInt(valStr, 10)
+  if (inputTimer !== null) window.clearTimeout(inputTimer)
+  if (!Number.isNaN(parsed) && parsed >= MIN_GEMS) {
+    const next = Math.min(MAX_GEMS, parsed)
+    inputTimer = window.setTimeout(() => {
+      emit('update:previewGems', next)
+    }, 180)
+  }
+}
+
+function commitGems() {
+  if (inputTimer !== null) {
+    window.clearTimeout(inputTimer)
+    inputTimer = null
+  }
+  const parsed = parseInt(gemsDraft.value, 10)
+  const clamped = clampGems(parsed)
+  gemsDraft.value = String(clamped)
+  emit('update:previewGems', clamped)
+}
 
 function isTarget(id: string) {
   return props.selectedModules.has(id)
@@ -26,17 +70,20 @@ function isTarget(id: string) {
         <span class="tag-primary">표준 배너</span>
         <span class="tag-muted">에픽 28종</span>
       </div>
-      <div class="segmented">
-        <button
-          v-for="cnt in COUNTS"
-          :key="cnt"
-          type="button"
-          class="seg-btn"
-          :class="{ active: previewCount === cnt }"
-          @click="emit('update:previewCount', cnt)"
-        >
-          {{ cnt }}뽑
-        </button>
+      <div class="gems-control">
+        <input
+          type="number"
+          step="20"
+          :min="MIN_GEMS"
+          :max="MAX_GEMS"
+          :value="gemsDraft"
+          aria-label="조회 보석 수"
+          class="gems-input mono"
+          @input="onGemsInput"
+          @blur="commitGems"
+          @keyup.enter="commitGems"
+        />
+        <span class="gems-unit">보석 ({{ previewCount.toLocaleString() }}뽑)</span>
       </div>
     </div>
 
@@ -75,6 +122,7 @@ function isTarget(id: string) {
           <span class="epic-name" :class="{ 'epic-name-target': isTarget(item.module.id) }">
             {{ item.module.name }}
           </span>
+          <span v-if="item.forcedEpic" class="pity-pill">천장</span>
           <span v-if="isTarget(item.module.id)" class="target-pill">목표</span>
         </div>
         <span class="gem-cost mono">{{ item.gems.toLocaleString() }}💎</span>
@@ -123,35 +171,33 @@ function isTarget(id: string) {
   color: #cbd5e1;
 }
 
-.segmented {
+.gems-control {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 12px;
+  gap: 6px;
+}
+
+.gems-input {
+  width: 96px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 9px;
   background: var(--bg-inner);
-  border: 1px solid var(--border-subtle);
-}
-
-.seg-btn {
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 11px;
+  border: 1px solid var(--border-strong);
+  color: #ffffff;
+  font-size: 12px;
   font-weight: 600;
-  padding: 5px 10px;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.15s ease;
+  outline: none;
 }
 
-.seg-btn:hover {
-  color: #ffffff;
+.gems-input:focus {
+  border-color: var(--accent);
 }
 
-.seg-btn.active {
-  background: #4f46e5;
-  color: #ffffff;
+.gems-unit {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .summary-box {
@@ -257,6 +303,16 @@ function isTarget(id: string) {
   border-radius: 5px;
   background: rgba(16, 185, 129, 0.2);
   color: #6ee7b7;
+  flex-shrink: 0;
+}
+
+.pity-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
   flex-shrink: 0;
 }
 

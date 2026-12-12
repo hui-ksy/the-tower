@@ -12,8 +12,10 @@ import { parseSaveFile } from '@/utils/tds1'
 
 const seed = ref('')
 const pity = ref(0)
-const banShift = ref(1)
-const previewCount = ref(100)
+const rarePity = ref(0)
+const versionNumber = ref<number | null>(null)
+const fiveStarIndexes = ref<number[]>([])
+const previewGems = ref(6000)
 const budget = ref(2000)
 const optMode = ref<OptMode>('target_first')
 const selectedModules = ref<Set<string>>(new Set())
@@ -22,6 +24,14 @@ const isDragging = ref(false)
 const toasts = ref<ToastMessage[]>([])
 
 const isLoaded = computed(() => saveInfo.value !== null && seed.value.length > 0)
+
+const engineCtx = computed(() => ({
+  seed: seed.value,
+  epicPity: pity.value,
+  rarePity: rarePity.value,
+  versionNumber: versionNumber.value,
+  fiveStarIndexes: fiveStarIndexes.value,
+}))
 
 let toastSeq = 0
 function showToast(message: string, type: ToastMessage['type'] = 'info') {
@@ -34,15 +44,14 @@ function showToast(message: string, type: ToastMessage['type'] = 'info') {
 
 const baselineEpics = computed(() => {
   if (!isLoaded.value) return []
-  return computeBaseline(seed.value, pity.value, banShift.value, previewCount.value)
+  const count = Math.max(1, Math.floor(previewGems.value / 20))
+  return computeBaseline(engineCtx.value, count)
 })
 
 const optResult = computed(() => {
   if (!isLoaded.value) return null
   return runPathOptimization(
-    seed.value,
-    pity.value,
-    banShift.value,
+    engineCtx.value,
     budget.value,
     optMode.value,
     selectedModules.value,
@@ -69,9 +78,10 @@ async function handleFileUpload(file: File) {
     const parsed = await parseSaveFile(file)
     saveInfo.value = parsed
     seed.value = parsed.seed
-    if (parsed.pity !== null) {
-      pity.value = parsed.pity
-    }
+    pity.value = parsed.pity ?? 0
+    rarePity.value = parsed.rarePity ?? 0
+    versionNumber.value = parsed.versionNumber
+    fiveStarIndexes.value = parsed.fiveStarIndexes
     showToast(
       parsed.hasRealRngState
         ? 'playerInfo.dat 복호화 및 연동이 완료되었습니다.'
@@ -149,7 +159,7 @@ onUnmounted(() => {
   </div>
 
   <main class="app-container">
-    <SaveHeader :save-info="saveInfo" :pity="pity" @upload="handleFileUpload" />
+    <SaveHeader :save-info="saveInfo" :pity="pity" :rare-pity="rarePity" @upload="handleFileUpload" />
 
     <section v-if="!isLoaded || !optResult" class="card-surface empty-landing">
       <div class="empty-icon">
@@ -172,7 +182,7 @@ onUnmounted(() => {
     <template v-else>
       <div class="top-grid">
         <BaselinePanel
-          v-model:preview-count="previewCount"
+          v-model:preview-gems="previewGems"
           :epics="baselineEpics"
           :selected-modules="selectedModules"
         />
@@ -190,13 +200,6 @@ onUnmounted(() => {
         :result="optResult"
         :selected-modules="selectedModules"
         :save-gems="saveInfo?.gems ?? null"
-        @run="
-          (applied) =>
-            showToast(
-              `${applied.toLocaleString()}보석(${Math.floor(applied / 20)}뽑) 기준으로 최적 경로를 계산했습니다.`,
-              'success',
-            )
-        "
         @copy-schedule="handleCopySchedule"
       />
 

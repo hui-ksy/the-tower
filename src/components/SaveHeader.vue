@@ -4,6 +4,7 @@ import type { ParsedSaveInfo } from '@/types/module'
 defineProps<{
   saveInfo: ParsedSaveInfo | null
   pity: number
+  rarePity: number
 }>()
 
 const emit = defineEmits<{
@@ -45,7 +46,7 @@ function onFileChange(event: Event) {
       </div>
 
       <div class="header-actions">
-        <label for="file-upload" class="upload-btn">
+        <label v-if="saveInfo" for="file-upload" class="upload-btn">
           <svg class="icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path
               stroke-linecap="round"
@@ -53,7 +54,7 @@ function onFileChange(event: Event) {
               d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5-5m0 0l5 5m-5-5v12"
             />
           </svg>
-          playerInfo.dat 업로드
+          다른 .dat 불러오기
         </label>
         <input
           id="file-upload"
@@ -74,6 +75,9 @@ function onFileChange(event: Event) {
           </span>
           <span class="chip">
             에픽 천장 <strong class="mono text-indigo">{{ pity }}/150</strong>
+          </span>
+          <span class="chip">
+            희귀 천장 <strong class="mono text-sky">{{ rarePity }}/10</strong>
           </span>
           <span v-if="saveInfo.versionNumber !== null" class="chip chip-muted mono">
             v{{ saveInfo.versionNumber }}

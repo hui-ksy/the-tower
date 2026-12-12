@@ -10,6 +10,7 @@ export interface SlotInfo {
 
 export interface ModuleItem {
   id: string
+  infoIndex: number
   slot: SlotId
   name: string
 }
@@ -19,9 +20,12 @@ export type PullRarity = 'common' | 'rare' | 'epic'
 export interface PullResult {
   rarity: PullRarity
   slotId: SlotId
+  infoIndex: number
   module: ModuleItem | null
   nextOffset: number
   nextPity: number
+  nextRarePity: number
+  forcedEpic: boolean
   shifted: boolean
 }
 
@@ -29,6 +33,7 @@ export interface BaselineEpic {
   pull: number
   gems: number
   module: ModuleItem
+  forcedEpic: boolean
 }
 
 export type OptMode = 'target_first' | 'epic_first'
@@ -72,8 +77,10 @@ export interface ParsedSaveInfo {
   hasRealRngState: boolean
   seed: string
   pity: number | null
+  rarePity: number | null
   gems: number | null
   versionNumber: number | null
+  fiveStarIndexes: number[]
   summaryText: string
 }
 

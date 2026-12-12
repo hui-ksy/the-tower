@@ -664,12 +664,44 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
     }
   }
 
-  // 2) Extract modulePity
+  // 2) Extract modulePity & moduleRarePity
   const rawPity = parsedObj.modulePity ?? parsedObj.ModulePity
   const pity =
     rawPity != null && !Number.isNaN(Number(rawPity))
       ? Math.max(0, Math.min(149, Math.floor(Number(rawPity))))
       : null
+
+  const rawRarePity = parsedObj.moduleRarePity ?? parsedObj.ModuleRarePity
+  const rarePity =
+    rawRarePity != null && !Number.isNaN(Number(rawRarePity))
+      ? Math.max(0, Math.min(9, Math.floor(Number(rawRarePity))))
+      : null
+
+  // Extract 5-star Ancestral module infoIndexes (rarity === 15)
+  const fiveStarSet = new Set<number>()
+  const inspectModuleList = (listLike: unknown) => {
+    const arr = Array.isArray(listLike)
+      ? listLike
+      : listLike && typeof listLike === 'object' && Array.isArray((listLike as { _items?: unknown[] })._items)
+        ? (listLike as { _items: unknown[] })._items
+        : []
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue
+      const rec = item as Record<string, unknown>
+      const idx = Number(rec.infoIndex ?? rec.InfoIndex ?? 0)
+      if (!(idx > 0)) continue
+      const rawRar = rec.rarity ?? rec.Rarity
+      const rarNum =
+        rawRar && typeof rawRar === 'object'
+          ? Number((rawRar as Record<string, unknown>).value__ ?? 0)
+          : Number(rawRar ?? 0)
+      if (rarNum === 15) fiveStarSet.add(idx)
+    }
+  }
+  inspectModuleList(parsedObj.moduleEquipped)
+  inspectModuleList(parsedObj.moduleInventory)
+  inspectModuleList(parsedObj.modules)
+  const fiveStarIndexes = Array.from(fiveStarSet)
 
   // 3) Fallback seed for plain JSON files
   const interestingKeys = Object.keys(parsedObj).filter((k) =>
@@ -736,8 +768,10 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
     hasRealRngState,
     seed,
     pity,
+    rarePity,
     gems,
     versionNumber,
+    fiveStarIndexes,
     summaryText,
   }
 }

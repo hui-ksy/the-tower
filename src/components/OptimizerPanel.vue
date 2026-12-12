@@ -5,7 +5,7 @@ import type { OptimizationResult, OptMode } from '@/types/module'
 import { groupSchedulePhases } from '@/utils/optimizer'
 
 const MIN_BUDGET = 20
-const MAX_BUDGET = 30000
+const MAX_BUDGET = 200000
 
 const props = defineProps<{
   budget: number
@@ -18,7 +18,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:budget': [value: number]
   'update:optMode': [value: OptMode]
-  run: [budget: number]
   copySchedule: [text: string]
 }>()
 
@@ -44,16 +43,25 @@ function clampBudget(raw: number): number {
   return Math.max(MIN_BUDGET, Math.min(MAX_BUDGET, Math.floor(raw)))
 }
 
+let inputTimer: number | null = null
 function onBudgetInput(event: Event) {
   const valStr = (event.target as HTMLInputElement).value
   budgetDraft.value = valStr
   const parsed = parseInt(valStr, 10)
+  if (inputTimer !== null) window.clearTimeout(inputTimer)
   if (!Number.isNaN(parsed) && parsed >= MIN_BUDGET) {
-    emit('update:budget', Math.min(MAX_BUDGET, parsed))
+    const next = Math.min(MAX_BUDGET, parsed)
+    inputTimer = window.setTimeout(() => {
+      emit('update:budget', next)
+    }, 180)
   }
 }
 
 function commitBudget(): number {
+  if (inputTimer !== null) {
+    window.clearTimeout(inputTimer)
+    inputTimer = null
+  }
   const parsed = parseInt(budgetDraft.value, 10)
   const clamped = clampBudget(parsed)
   budgetDraft.value = String(clamped)
@@ -68,13 +76,8 @@ function applySaveGems() {
   emit('update:budget', clamped)
 }
 
-function onRunClick() {
-  const applied = commitBudget()
-  emit('run', applied)
-}
-
-function onModeChange(event: Event) {
-  emit('update:optMode', (event.target as HTMLSelectElement).value as OptMode)
+function setMode(mode: OptMode) {
+  emit('update:optMode', mode)
 }
 
 function buildScheduleText(): string {
@@ -86,7 +89,7 @@ function buildScheduleText(): string {
       const mode = p.banOn ? '방어구 3종 금지 ON' : '금지 OFF'
       const epics = p.items
         .filter((i) => i.result.rarity === 'epic' && i.result.module)
-        .map((i) => `${i.result.module!.name}(@${i.step})`)
+        .map((i) => `${i.result.module!.name}(@${i.step}뽑/${(i.step * 20).toLocaleString()}보석)`)
         .join(', ')
       return `${idx + 1}. ${range} [${mode}]${epics ? ' -> 에픽: ' + epics : ''}`
     }),
@@ -134,22 +137,41 @@ function buildScheduleText(): string {
             class="field-input budget-input"
             @input="onBudgetInput"
             @blur="commitBudget"
-            @keyup.enter="onRunClick"
+            @keyup.enter="commitBudget"
           />
+          <span class="field-hint">최대 200,000보석 (10,000뽑)</span>
         </div>
         <div class="field">
-          <label class="field-label" for="input-opt-mode">최적화 우선순위</label>
-          <select id="input-opt-mode" :value="optMode" class="field-input" @change="onModeChange">
-            <option value="target_first">목표 에픽 최다 → 최소 보석</option>
-            <option value="epic_first">전체 에픽 최다 → 최소 보석</option>
-          </select>
+          <span class="field-label">최적화 우선순위</span>
+          <div class="mode-toggle" role="group" aria-label="최적화 우선순위">
+            <button
+              type="button"
+              class="mode-toggle-btn"
+              :class="{ active: optMode === 'target_first' }"
+              @click="setMode('target_first')"
+            >
+              목표 에픽 최다
+            </button>
+            <button
+              type="button"
+              class="mode-toggle-btn"
+              :class="{ active: optMode === 'epic_first' }"
+              @click="setMode('epic_first')"
+            >
+              전체 에픽 최다
+            </button>
+          </div>
+          <span class="field-hint">
+            <template v-if="optMode === 'target_first'">
+              {{
+                selectedModules.size === 0
+                  ? '체크한 목표 모듈이 없어 전체 에픽 기준으로 탐색합니다.'
+                  : `체크한 목표 ${selectedModules.size}종 최다 획득 → 최소 보석`
+              }}
+            </template>
+            <template v-else>종류 무관, 에픽 총 개수 최다 획득 → 최소 보석</template>
+          </span>
         </div>
-        <button type="button" class="run-btn" @click="onRunClick">
-          <svg class="icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-          </svg>
-          최적 경로 계산
-        </button>
       </div>
     </div>
 
@@ -198,7 +220,7 @@ function buildScheduleText(): string {
             >
               <span class="slot-dot" :class="SLOT_MAP[item.result.module!.slot].dotClass"></span>
               {{ item.result.module!.name }}
-              <span class="chain-step">@{{ item.step }}뽑</span>
+              <span class="chain-step">@{{ item.step }}뽑 · {{ (item.step * 20).toLocaleString() }}💎</span>
             </span>
           </template>
         </div>
@@ -235,21 +257,43 @@ function buildScheduleText(): string {
           </div>
 
           <div class="phase-items">
-            <template v-for="(item, itemIdx) in phase.items" :key="item.step">
-              <span v-if="itemIdx > 0" class="item-slash">/</span>
-              <span
-                v-if="item.result.rarity === 'epic' && item.result.module"
-                class="item-epic"
-                :class="{
-                  'item-epic-target': selectedModules.has(item.result.module.id),
-                }"
+            <template v-if="phase.items.length <= 60">
+              <template v-for="(item, itemIdx) in phase.items" :key="item.step">
+                <span v-if="itemIdx > 0" class="item-slash">/</span>
+                <span
+                  v-if="item.result.rarity === 'epic' && item.result.module"
+                  class="item-epic"
+                  :class="{
+                    'item-epic-target': selectedModules.has(item.result.module.id),
+                  }"
+                >
+                  {{ item.step }}. ★{{ item.result.module.name }}(에픽)
+                </span>
+                <span v-else class="item-normal">
+                  {{ item.step }}. {{ SLOT_MAP[item.result.slotId].name }}({{
+                    item.result.rarity === 'rare' ? '희귀' : '일반'
+                  }})<span v-if="item.result.shifted" class="shift-mark" title="난수 시프트 발생">⚡</span>
+                </span>
+              </template>
+            </template>
+            <template v-else>
+              <template
+                v-for="item in phase.items.filter((i) => i.result.rarity === 'epic' && i.result.module)"
+                :key="item.step"
               >
-                {{ item.step }}. ★{{ item.result.module.name }}(에픽)
-              </span>
-              <span v-else class="item-normal">
-                {{ item.step }}. {{ SLOT_MAP[item.result.slotId].name }}({{
-                  item.result.rarity === 'rare' ? '희귀' : '일반'
-                }})<span v-if="item.result.shifted" class="shift-mark" title="난수 시프트 발생">⚡</span>
+                <span
+                  class="item-epic"
+                  :class="{
+                    'item-epic-target': selectedModules.has(item.result.module!.id),
+                  }"
+                >
+                  {{ item.step }}. ★{{ item.result.module!.name }}(에픽)
+                </span>
+              </template>
+              <span class="item-normal">
+                일반/희귀
+                {{ phase.items.filter((i) => i.result.rarity !== 'epic').length.toLocaleString() }}회
+                (총 {{ phase.items.length.toLocaleString() }}뽑 구간)
               </span>
             </template>
           </div>
@@ -274,11 +318,12 @@ function buildScheduleText(): string {
   border-bottom: 1px solid var(--border-subtle);
 }
 
-@media (min-width: 768px) {
+@media (min-width: 1024px) {
   .section-top {
     flex-direction: row;
-    align-items: flex-end;
+    align-items: flex-start;
     justify-content: space-between;
+    gap: 20px;
   }
 }
 
@@ -307,6 +352,7 @@ function buildScheduleText(): string {
   margin: 6px 0 0;
   font-size: 12px;
   color: var(--text-secondary);
+  line-height: 1.5;
 }
 
 .text-light {
@@ -317,30 +363,74 @@ function buildScheduleText(): string {
 .controls {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 10px;
+  align-items: flex-start;
+  gap: 14px;
+  flex-shrink: 0;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  align-items: flex-start;
+  gap: 5px;
 }
 
 .field-label-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
+  min-height: 20px;
 }
 
 .field-label {
   font-size: 11px;
   color: var(--text-secondary);
+  line-height: 20px;
+}
+
+.field-hint {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  height: 38px;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg-inner);
+  border: 1px solid var(--border-strong);
+}
+
+.mode-toggle-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.mode-toggle-btn:hover {
+  color: #ffffff;
+}
+
+.mode-toggle-btn.active {
+  background: #4f46e5;
+  color: #ffffff;
+  box-shadow: 0 4px 12px -4px rgba(79, 70, 229, 0.8);
 }
 
 .save-gem-btn {
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: 6px;
   border: 1px solid rgba(56, 189, 248, 0.3);
   background: rgba(14, 165, 233, 0.14);
@@ -365,7 +455,8 @@ function buildScheduleText(): string {
 }
 
 .field-input {
-  padding: 8px 12px;
+  height: 38px;
+  padding: 0 12px;
   border-radius: 10px;
   background: var(--bg-inner);
   border: 1px solid var(--border-strong);
@@ -379,33 +470,8 @@ function buildScheduleText(): string {
 }
 
 .budget-input {
-  width: 128px;
+  width: 150px;
   font-weight: 600;
-}
-
-.run-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 9px 16px;
-  border-radius: 10px;
-  border: none;
-  background: #4f46e5;
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: background 0.15s ease;
-  box-shadow: 0 8px 18px -8px rgba(79, 70, 229, 0.8);
-}
-
-.run-btn:hover {
-  background: #6366f1;
-}
-
-.icon {
-  width: 15px;
-  height: 15px;
 }
 
 .empty-box {
