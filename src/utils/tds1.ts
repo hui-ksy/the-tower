@@ -1,4 +1,4 @@
-import type { ParsedSaveInfo } from '@/types/module'
+import type { ParsedSaveInfo, SaveProgressData } from '@/types/module'
 import { hashStringToUint32 } from '@/utils/optimizer'
 
 // v29.1+ 암호화 저장본: "TDS1" + 버전1 + IV16 + HMAC32, 본문 AES-256-CBC -> tds1Unmask -> gzip -> .NET NRBF
@@ -755,6 +755,58 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
   const verVal = parsedObj.versionNumber ?? parsedObj.VersionNumber
   const versionNumber = verVal != null && !Number.isNaN(Number(verVal)) ? Number(verVal) : null
 
+  const toNumArray = (v: unknown): number[] => {
+    const arr = Array.isArray(v)
+      ? v
+      : v && typeof v === 'object' && Array.isArray((v as { _items?: unknown[] })._items)
+        ? (v as { _items: unknown[] })._items
+        : []
+    return arr.map((x) => {
+      const n = Number(x)
+      return Number.isFinite(n) ? n : 0
+    })
+  }
+  const toBoolArray = (v: unknown): boolean[] => {
+    const arr = Array.isArray(v)
+      ? v
+      : v && typeof v === 'object' && Array.isArray((v as { _items?: unknown[] })._items)
+        ? (v as { _items: unknown[] })._items
+        : []
+    return arr.map((x) => Boolean(x))
+  }
+  const pickLooseNum = (v: unknown): number | null => {
+    if (v == null) return null
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null
+    if (typeof v === 'bigint') return Number(v)
+    if (typeof v === 'object') {
+      const o = v as Record<string, unknown>
+      if (o.mantissa != null && o.exponent != null) {
+        const n = Number(o.mantissa) * Math.pow(10, Number(o.exponent))
+        return Number.isFinite(n) ? n : null
+      }
+    }
+    const n = Number(v)
+    return Number.isFinite(n) ? n : null
+  }
+
+  const progress: SaveProgressData = {
+    coins: pickLooseNum(parsedObj.coins ?? parsedObj.Coins),
+    stones: pickLooseNum(parsedObj.stones ?? parsedObj.Stones),
+    researchLevels: toNumArray(parsedObj.researchLevel ?? parsedObj.ResearchLevel),
+    uwUnlocked: toBoolArray(parsedObj.ultimateWeaponUnlocked ?? parsedObj.UltimateWeaponUnlocked),
+    uwLevels: toNumArray(parsedObj.ultimateWeaponLevel ?? parsedObj.UltimateWeaponLevel),
+    workshopAttack: toNumArray(parsedObj.upgradeWorkshopLevel ?? parsedObj.UpgradeWorkshopLevel),
+    workshopDefense: toNumArray(
+      parsedObj.upgradeWorkshopDefenseLevel ?? parsedObj.UpgradeWorkshopDefenseLevel,
+    ),
+    workshopUtility: toNumArray(
+      parsedObj.upgradeWorkshopUtilityLevel ?? parsedObj.UpgradeWorkshopUtilityLevel,
+    ),
+    enhAttack: toNumArray(parsedObj.enhancementLevel ?? parsedObj.EnhancementLevel),
+    enhDefense: toNumArray(parsedObj.enhancementDefenseLevel ?? parsedObj.EnhancementDefenseLevel),
+    enhUtility: toNumArray(parsedObj.enhancementUtilityLevel ?? parsedObj.EnhancementUtilityLevel),
+  }
+
   const summaryText =
     `파싱 방식: ${method} · 전체 키 ${Object.keys(parsedObj).length}개\n` +
     (hasRealRngState ? `실제 moduleRandom 상태(s0~s3) 및 천장(${pity ?? 0}) 자동 적용됨\n` : '') +
@@ -772,6 +824,7 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
     gems,
     versionNumber,
     fiveStarIndexes,
+    progress,
     summaryText,
   }
 }

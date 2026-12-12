@@ -5,11 +5,13 @@ import ModuleSelector from '@/components/ModuleSelector.vue'
 import OptimizerPanel from '@/components/OptimizerPanel.vue'
 import ReachabilityPanel from '@/components/ReachabilityPanel.vue'
 import SaveHeader from '@/components/SaveHeader.vue'
+import UpgradeRoiPanel from '@/components/UpgradeRoiPanel.vue'
 import { MODULES } from '@/data/modules'
 import type { OptMode, ParsedSaveInfo, ToastMessage } from '@/types/module'
 import { computeBaseline, runPathOptimization } from '@/utils/optimizer'
 import { parseSaveFile } from '@/utils/tds1'
 
+const activeTab = ref<'module' | 'upgrade'>('module')
 const seed = ref('')
 const pity = ref(0)
 const rarePity = ref(0)
@@ -159,7 +161,7 @@ onUnmounted(() => {
   </div>
 
   <main class="app-container">
-    <SaveHeader :save-info="saveInfo" :pity="pity" :rare-pity="rarePity" @upload="handleFileUpload" />
+    <SaveHeader :save-info="saveInfo" @upload="handleFileUpload" />
 
     <section v-if="!isLoaded || !optResult" class="card-surface empty-landing">
       <div class="empty-icon">
@@ -172,41 +174,60 @@ onUnmounted(() => {
         </svg>
       </div>
       <h2 class="empty-title">playerInfo.dat 파일을 올려주세요</h2>
-      <p class="empty-desc">
-        세이브 파일을 업로드하거나 화면에 드래그 앤 드롭하면 실제 난수 상태와 천장을 복호화해
-        모듈 미래시 및 방어구 금지 최적 경로를 계산합니다.
-      </p>
       <label for="file-upload" class="empty-upload-btn">파일 선택하기</label>
     </section>
 
     <template v-else>
-      <div class="top-grid">
-        <BaselinePanel
-          v-model:preview-gems="previewGems"
-          :epics="baselineEpics"
+      <nav class="tab-bar" aria-label="페이지 탭">
+        <button
+          type="button"
+          class="tab-btn"
+          :class="{ active: activeTab === 'module' }"
+          @click="activeTab = 'module'"
+        >
+          모듈 미래시 &amp; 최적화
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          :class="{ active: activeTab === 'upgrade' }"
+          @click="activeTab = 'upgrade'"
+        >
+          업그레이드 효율 추천
+        </button>
+      </nav>
+
+      <template v-if="activeTab === 'module'">
+        <div class="top-grid">
+          <BaselinePanel
+            v-model:preview-gems="previewGems"
+            :epics="baselineEpics"
+            :selected-modules="selectedModules"
+          />
+          <ModuleSelector
+            :selected-modules="selectedModules"
+            @toggle="toggleModule"
+            @select-all="selectAllModules"
+            @select-none="selectNoModules"
+          />
+        </div>
+
+        <OptimizerPanel
+          v-model:budget="budget"
+          v-model:opt-mode="optMode"
+          :result="optResult"
+          :selected-modules="selectedModules"
+          :save-gems="saveInfo?.gems ?? null"
+          @copy-schedule="handleCopySchedule"
+        />
+
+        <ReachabilityPanel
+          :earliest-epic="optResult.earliestEpic"
           :selected-modules="selectedModules"
         />
-        <ModuleSelector
-          :selected-modules="selectedModules"
-          @toggle="toggleModule"
-          @select-all="selectAllModules"
-          @select-none="selectNoModules"
-        />
-      </div>
+      </template>
 
-      <OptimizerPanel
-        v-model:budget="budget"
-        v-model:opt-mode="optMode"
-        :result="optResult"
-        :selected-modules="selectedModules"
-        :save-gems="saveInfo?.gems ?? null"
-        @copy-schedule="handleCopySchedule"
-      />
-
-      <ReachabilityPanel
-        :earliest-epic="optResult.earliestEpic"
-        :selected-modules="selectedModules"
-      />
+      <UpgradeRoiPanel v-else-if="saveInfo" :progress="saveInfo.progress" />
     </template>
   </main>
 </template>
@@ -289,14 +310,6 @@ onUnmounted(() => {
   color: #ffffff;
 }
 
-.empty-desc {
-  margin: 0;
-  max-width: 440px;
-  font-size: 0.84rem;
-  line-height: 1.55;
-  color: var(--text-secondary);
-}
-
 .empty-upload-btn {
   margin-top: 6px;
   padding: 10px 20px;
@@ -312,5 +325,38 @@ onUnmounted(() => {
 
 .empty-upload-btn:hover {
   background: #6366f1;
+}
+
+.tab-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 14px;
+  background: rgba(12, 18, 34, 0.85);
+  border: 1px solid var(--border-subtle);
+  width: fit-content;
+}
+
+.tab-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 16px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.tab-btn:hover {
+  color: #ffffff;
+}
+
+.tab-btn.active {
+  background: #4f46e5;
+  color: #ffffff;
+  box-shadow: 0 6px 16px -6px rgba(79, 70, 229, 0.85);
 }
 </style>

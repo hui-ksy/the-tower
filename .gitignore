@@ -42,4 +42,4 @@ __screenshots__/
 reference.html
 *.dat
 *.iml
-
+/reference

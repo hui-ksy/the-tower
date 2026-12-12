@@ -69,6 +69,20 @@ export interface OptimizationResult {
   earliestEpic: Record<string, EarliestEpicHit>
 }
 
+export interface SaveProgressData {
+  coins: number | null
+  stones: number | null
+  researchLevels: number[]
+  uwUnlocked: boolean[]
+  uwLevels: number[]
+  workshopAttack: number[]
+  workshopDefense: number[]
+  workshopUtility: number[]
+  enhAttack: number[]
+  enhDefense: number[]
+  enhUtility: number[]
+}
+
 export interface ParsedSaveInfo {
   fileName: string
   fileSize: number
@@ -81,7 +95,27 @@ export interface ParsedSaveInfo {
   gems: number | null
   versionNumber: number | null
   fiveStarIndexes: number[]
+  progress: SaveProgressData
   summaryText: string
+}
+
+export type RoiGoal = 'eecon' | 'ehp' | 'edamage'
+export type RoiCategory = 'lab' | 'uw' | 'workshop'
+
+export interface UpgradeRecommendation {
+  id: string
+  category: RoiCategory
+  name: string
+  subLabel: string
+  currentLevel: number
+  maxLevel: number
+  currentValueText: string
+  nextValueText: string
+  costText: string
+  gainPct: number
+  score: number
+  tier: 'S' | 'A' | 'B'
+  note?: string
 }
 
 export interface ToastMessage {

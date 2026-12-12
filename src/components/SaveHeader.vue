@@ -3,8 +3,6 @@ import type { ParsedSaveInfo } from '@/types/module'
 
 defineProps<{
   saveInfo: ParsedSaveInfo | null
-  pity: number
-  rarePity: number
 }>()
 
 const emit = defineEmits<{
@@ -26,7 +24,7 @@ function onFileChange(event: Event) {
     <div class="header-top">
       <div class="header-title-block">
         <div class="title-row">
-          <h1 class="app-title">모듈 미래시 &amp; 방어구 금지 경로 최적화</h1>
+          <h1 class="app-title">Sy's The Tower Page</h1>
           <span
             class="status-pill"
             :class="saveInfo?.hasRealRngState ? 'status-pill-ok' : 'status-pill-idle'"
@@ -40,9 +38,6 @@ function onFileChange(event: Event) {
             }}
           </span>
         </div>
-        <p class="app-subtitle">
-          방어구 일반 옵션 3종(체력 재생·방어 %·절대 방어) 금지 ON/OFF 분기를 탐색해 최소 보석 경로를 계산합니다.
-        </p>
       </div>
 
       <div class="header-actions">
@@ -64,34 +59,6 @@ function onFileChange(event: Event) {
           @change="onFileChange"
         />
       </div>
-    </div>
-
-    <div v-if="saveInfo" class="save-bar">
-      <div class="save-bar-row">
-        <div class="chip-list">
-          <span class="chip chip-emerald">{{ saveInfo.method }}</span>
-          <span v-if="saveInfo.gems !== null" class="chip">
-            보석 <strong class="mono text-sky">{{ saveInfo.gems.toLocaleString() }}</strong>
-          </span>
-          <span class="chip">
-            에픽 천장 <strong class="mono text-indigo">{{ pity }}/150</strong>
-          </span>
-          <span class="chip">
-            희귀 천장 <strong class="mono text-sky">{{ rarePity }}/10</strong>
-          </span>
-          <span v-if="saveInfo.versionNumber !== null" class="chip chip-muted mono">
-            v{{ saveInfo.versionNumber }}
-          </span>
-        </div>
-        <span class="file-meta mono">
-          {{ saveInfo.fileName }} ({{ (saveInfo.fileSize / 1024).toFixed(1) }} KB)
-        </span>
-      </div>
-
-      <details class="details-box">
-        <summary class="details-summary">파싱 상세 데이터 보기</summary>
-        <pre class="details-pre mono">{{ saveInfo.summaryText }}</pre>
-      </details>
     </div>
   </header>
 </template>
@@ -136,13 +103,6 @@ function onFileChange(event: Event) {
   .app-title {
     font-size: 1.28rem;
   }
-}
-
-.app-subtitle {
-  margin: 0;
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-  line-height: 1.45;
 }
 
 .status-pill {
@@ -207,86 +167,5 @@ function onFileChange(event: Event) {
 
 .hidden-input {
   display: none;
-}
-
-.save-bar {
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.save-bar-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.chip-list {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.chip {
-  font-size: 11px;
-  padding: 4px 10px;
-  border-radius: 8px;
-  background: rgba(30, 41, 59, 0.85);
-  border: 1px solid var(--border-subtle);
-  color: #e2e8f0;
-}
-
-.chip-emerald {
-  background: rgba(16, 185, 129, 0.15);
-  border-color: rgba(16, 185, 129, 0.3);
-  color: #6ee7b7;
-  font-weight: 600;
-}
-
-.chip-muted {
-  color: var(--text-secondary);
-}
-
-.text-sky {
-  color: #7dd3fc;
-}
-
-.text-indigo {
-  color: #a5b4fc;
-}
-
-.file-meta {
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.details-summary {
-  cursor: pointer;
-  user-select: none;
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
-.details-summary:hover {
-  color: #e2e8f0;
-}
-
-.details-pre {
-  margin: 8px 0 0;
-  padding: 12px;
-  border-radius: 12px;
-  background: var(--bg-inner);
-  border: 1px solid var(--border-subtle);
-  font-size: 11px;
-  color: #cbd5e1;
-  white-space: pre-wrap;
-  max-height: 170px;
-  overflow-y: auto;
 }
 </style>
