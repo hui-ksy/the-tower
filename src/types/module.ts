@@ -84,6 +84,30 @@ export interface SaveProgressData {
   enhUtility: number[]
 }
 
+export type ModuleEquippedRole = 'equipped' | 'assist' | 'inventory'
+
+export interface SavedModuleItem {
+  guid: string
+  infoIndex: number
+  slot: SlotId
+  name: string
+  rarity: number
+  level: number
+  effects: number[]
+  effectLocked: boolean[]
+  rerollCounter: number
+  role: ModuleEquippedRole
+}
+
+export interface SaveRerollData {
+  modules: SavedModuleItem[]
+  rerollShards: number
+  rerollDiscount: number
+  substatBans: Record<SlotId, number[]>
+  banResearchLevels: Record<SlotId, number>
+  isV30: boolean
+}
+
 export interface ParsedSaveInfo {
   fileName: string
   fileSize: number
@@ -97,7 +121,92 @@ export interface ParsedSaveInfo {
   versionNumber: number | null
   fiveStarIndexes: number[]
   progress: SaveProgressData
+  reroll: SaveRerollData
   summaryText: string
+}
+
+export interface RerollTarget {
+  name: string
+  grade: number
+}
+
+export type RerollSearchMode = 'balanced' | 'fast' | 'events' | 'full'
+
+export interface RerollSegment {
+  from: number
+  to: number
+  mask: number
+  effAtStart: number[]
+  each: number
+  cost: number
+}
+
+export interface RerollBanCompareEntry {
+  banCount: number
+  bans: string[]
+  cost: number
+  rolls: number
+  segs?: RerollSegment[]
+}
+
+export interface RerollOptResult {
+  guid: string
+  counter: number
+  rolls: number
+  cost: number
+  eff: number[]
+  segs: RerollSegment[]
+  targets: RerollTarget[]
+  banSig: string
+  appliedBans: string[]
+  recommendedBans?: string[]
+  searchMode: RerollSearchMode | 'bans'
+  approximate?: boolean
+  skipRolls?: number
+  comparedBanCount?: number
+  bestByBanCount?: Record<number, RerollBanCompareEntry>
+}
+
+export interface RerollProgress {
+  phase: 'skip' | 'ban' | 'orders' | 'bound' | 'cost' | 'next-window'
+  roll: number
+  maxRolls: number
+  cost: number
+  bestCost: number | null
+  held: number
+  targetCount: number
+  lockedSlots: number[]
+  missing: RerollTarget[]
+  processed: number
+  queued?: number
+  rollsChecked: number
+  elapsedSec: number
+  checkedBans?: number
+  currentBans?: string[]
+  bestBans?: string[]
+  policy?: number
+  policies?: number
+  windowIndex?: number
+  totalWindows?: number
+}
+
+export interface RerollFirstCheck {
+  locks: boolean[]
+  effects: number[]
+}
+
+export interface RerollGuideStep {
+  stepIndex: number
+  from: number
+  to: number
+  count: number
+  lockedSlots: number[]
+  newlyLockedSlots: number[]
+  newlyUnlockedSlots: number[]
+  eachCost: number
+  segmentCost: number
+  stopEffects: number[]
+  isFinal: boolean
 }
 
 export type RoiGoal = 'eecon' | 'ehp' | 'edamage'

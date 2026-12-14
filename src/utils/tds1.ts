@@ -1,4 +1,18 @@
-import type { ParsedSaveInfo, SaveProgressData } from '@/types/module'
+import type {
+  ModuleEquippedRole,
+  ParsedSaveInfo,
+  SavedModuleItem,
+  SaveProgressData,
+  SaveRerollData,
+  SlotId,
+} from '@/types/module'
+import { slotByInfoIndex } from '@/data/modules'
+import {
+  MODULE_BAN_MAX_LEVELS,
+  VAULT_HARMONY_REROLL_DISCOUNT_INDICES,
+  getModuleDisplayName,
+  getModuleRarityLevelCap,
+} from '@/data/moduleOptions'
 import { hashStringToUint32 } from '@/utils/optimizer'
 
 // v29.1+ 암호화 저장본: "TDS1" + 버전1 + IV16 + HMAC32, 본문 AES-256-CBC -> tds1Unmask -> gzip -> .NET NRBF
@@ -808,6 +822,190 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
     enhUtility: toNumArray(parsedObj.enhancementUtilityLevel ?? parsedObj.EnhancementUtilityLevel),
   }
 
+  const readEnumOrNum = (v: unknown): number => {
+    if (v && typeof v === 'object') {
+      const o = v as Record<string, unknown>
+      const n = Number(o.value__ ?? o.Value ?? o.value ?? 0)
+      return Number.isFinite(n) ? n : 0
+    }
+    const n = Number(v ?? 0)
+    return Number.isFinite(n) ? n : 0
+  }
+
+  const readListItems = (v: unknown): unknown[] => {
+    if (Array.isArray(v)) return v
+    if (v && typeof v === 'object') {
+      const o = v as { _items?: unknown[]; _size?: number }
+      if (Array.isArray(o._items)) {
+        const size = Number.isFinite(Number(o._size)) ? Number(o._size) : o._items.length
+        return o._items.slice(0, Math.max(0, Math.min(o._items.length, size)))
+      }
+    }
+    return []
+  }
+
+  const slotLevelsRaw = toNumArray(parsedObj.slotLevels ?? parsedObj.SlotLevels)
+  const usesSlotLevels = slotLevelsRaw.length > 0
+  const SLOT_INDEX_BY_SLOT: Record<SlotId, number> = {
+    cannon: 0,
+    armor: 1,
+    generator: 2,
+    core: 3,
+  }
+
+  const rolePriority: Record<ModuleEquippedRole, number> = {
+    equipped: 3,
+    assist: 2,
+    inventory: 1,
+  }
+  const modulesByGuid = new Map<string, SavedModuleItem>()
+  const modulesWithoutGuid: SavedModuleItem[] = []
+
+  const registerModule = (
+    rawItem: unknown,
+    role: ModuleEquippedRole,
+    slotIdxOverride?: number,
+    assistSlotLevel?: number,
+  ) => {
+    if (!rawItem || typeof rawItem !== 'object') return
+    const rec = rawItem as Record<string, unknown>
+    const infoIndex = Math.floor(Number(rec.infoIndex ?? rec.InfoIndex ?? 0) || 0)
+    const rarity = Math.floor(
+      readEnumOrNum(rec.currentRarity ?? rec.CurrentRarity ?? rec.rarity ?? rec.Rarity),
+    )
+    const effects = toNumArray(rec.effects ?? rec.Effects)
+    if (infoIndex <= 0 && rarity <= 0 && !effects.some((x) => x > 0)) return
+    if (infoIndex <= 0) return
+
+    const slot = slotByInfoIndex(infoIndex)
+    const cap = getModuleRarityLevelCap(rarity)
+    let level: number
+    if (role === 'assist') {
+      const rawLv = usesSlotLevels
+        ? Number(assistSlotLevel ?? 0)
+        : Number(rec.level ?? rec.Level ?? 0)
+      level = Math.max(0, Math.min(Math.floor(rawLv || 0), cap))
+    } else if (usesSlotLevels) {
+      const slIdx = role === 'equipped' && slotIdxOverride !== undefined ? slotIdxOverride : SLOT_INDEX_BY_SLOT[slot]
+      const slotLv = Number(slotLevelsRaw[slIdx] ?? 0)
+      level = Math.max(0, Math.min(Math.floor(slotLv || 0), cap))
+    } else {
+      level = Math.max(0, Math.floor(Number(rec.level ?? rec.Level ?? 0) || 0))
+    }
+
+    const guid = typeof rec.guid === 'string' ? rec.guid : ''
+    const effectLocked = toBoolArray(rec.effectLocked ?? rec.EffectLocked)
+    const rerollCounter = Math.max(0, Math.floor(Number(rec.rerollCounter ?? rec.RerollCounter ?? 0) || 0))
+
+    const item: SavedModuleItem = {
+      guid,
+      infoIndex,
+      slot,
+      name: getModuleDisplayName(infoIndex),
+      rarity,
+      level,
+      effects,
+      effectLocked,
+      rerollCounter,
+      role,
+    }
+
+    if (!guid) {
+      modulesWithoutGuid.push(item)
+      return
+    }
+
+    const existing = modulesByGuid.get(guid)
+    if (!existing) {
+      modulesByGuid.set(guid, item)
+      return
+    }
+
+    const incomingBetter = rolePriority[role] > rolePriority[existing.role]
+    if (incomingBetter) {
+      if (!item.effects.some((x) => x > 0) && existing.effects.some((x) => x > 0)) {
+        item.effects = existing.effects.slice()
+        item.effectLocked = existing.effectLocked.slice()
+      }
+      modulesByGuid.set(guid, item)
+    } else if (!existing.effects.some((x) => x > 0) && item.effects.some((x) => x > 0)) {
+      existing.effects = item.effects.slice()
+      existing.effectLocked = item.effectLocked.slice()
+    }
+  }
+
+  const equippedList = readListItems(parsedObj.moduleEquipped)
+  equippedList.forEach((m, idx) => registerModule(m, 'equipped', idx))
+
+  const assistList = readListItems(parsedObj.assistModuleSlots)
+  assistList.forEach((slotObj, idx) => {
+    if (!slotObj || typeof slotObj !== 'object') return
+    const s = slotObj as Record<string, unknown>
+    if (s.equippedModule && typeof s.equippedModule === 'object') {
+      registerModule(s.equippedModule, 'assist', idx, Number(s.level ?? 0))
+    }
+  })
+
+  const inventoryList = readListItems(parsedObj.inventory ?? parsedObj.moduleInventory)
+  inventoryList.forEach((m) => registerModule(m, 'inventory'))
+  if (parsedObj.inventory && parsedObj.moduleInventory) {
+    readListItems(parsedObj.moduleInventory).forEach((m) => registerModule(m, 'inventory'))
+  }
+
+  const readClusterBans = (v: unknown): number[] =>
+    readListItems(v)
+      .map((x) => readEnumOrNum(x))
+      .filter((n) => n > 0)
+
+  const substatBans: Record<SlotId, number[]> = {
+    cannon: readClusterBans(parsedObj.cannonSubstatBans),
+    armor: readClusterBans(parsedObj.armorSubstatBans),
+    generator: readClusterBans(parsedObj.generatorSubstatBans),
+    core: readClusterBans(parsedObj.coreSubstatBans),
+  }
+
+  const banResearchLevels: Record<SlotId, number> = {
+    cannon: Math.max(
+      0,
+      Math.min(MODULE_BAN_MAX_LEVELS.cannon, Math.floor(progress.researchLevels[164] ?? 0)),
+    ),
+    armor: Math.max(
+      0,
+      Math.min(MODULE_BAN_MAX_LEVELS.armor, Math.floor(progress.researchLevels[165] ?? 0)),
+    ),
+    generator: Math.max(
+      0,
+      Math.min(MODULE_BAN_MAX_LEVELS.generator, Math.floor(progress.researchLevels[166] ?? 0)),
+    ),
+    core: Math.max(
+      0,
+      Math.min(MODULE_BAN_MAX_LEVELS.core, Math.floor(progress.researchLevels[167] ?? 0)),
+    ),
+  }
+
+  const rerollShards = Math.max(
+    0,
+    Math.floor(Number(pickLooseNum(parsedObj.moduleRerollCurrency ?? parsedObj.ModuleRerollCurrency) ?? 0)),
+  )
+
+  const harmonyUnlocked = toBoolArray(parsedObj.harmonyNodesUnlocked)
+  let discountSum = 0
+  for (const idx of VAULT_HARMONY_REROLL_DISCOUNT_INDICES) {
+    if (harmonyUnlocked[idx]) discountSum += 0.025
+  }
+  const rerollDiscount = Math.max(0, Math.min(0.95, discountSum))
+
+  const isV30 = versionNumber == null || versionNumber <= 0 || versionNumber >= 1320
+
+  const reroll: SaveRerollData = {
+    modules: [...modulesByGuid.values(), ...modulesWithoutGuid],
+    rerollShards,
+    rerollDiscount,
+    substatBans,
+    banResearchLevels,
+    isV30,
+  }
+
   const summaryText =
     `파싱 방식: ${method} · 전체 키 ${Object.keys(parsedObj).length}개\n` +
     (hasRealRngState ? `실제 moduleRandom 상태(s0~s3) 및 천장(${pity ?? 0}) 자동 적용됨\n` : '') +
@@ -826,6 +1024,7 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
     versionNumber,
     fiveStarIndexes,
     progress,
+    reroll,
     summaryText,
   }
 }
