@@ -15,6 +15,58 @@ export interface ModuleItem {
   name: string
 }
 
+export interface CustomEpicModule {
+  infoIndex: number
+  slot: SlotId
+  name: string
+}
+
+export type PityRollMode = 'auto' | 'yes' | 'no'
+
+export interface PullRuleOverrides {
+  extraEpics: CustomEpicModule[]
+  featuredIndexes: number[]
+  featuredPct: number
+  pityConsumesRarityRoll: PityRollMode
+  substatDraws: {
+    common: number
+    rare: number
+    epic: number
+  }
+  streamOffset: number
+}
+
+export type VerifyStatus =
+  | 'exact_match'
+  | 'same_seed'
+  | 'seed_shifted'
+  | 'seed_mismatch'
+  | 'invalid_input'
+
+export interface VerifyPullResult {
+  status: VerifyStatus
+  pullCount: number
+  autoDetected: boolean
+  banOn: boolean
+  expectedSeed: string
+  actualSeed: string
+  expectedOffset: number
+  matchedOffset: number | null
+  offsetDelta: number | null
+  predictedPulls: PullResult[]
+  predictedEpics: BaselineEpic[]
+  expectedPity: number
+  actualPity: number | null
+  pityMatch: boolean | null
+  expectedRarePity: number
+  actualRarePity: number | null
+  rarePityMatch: boolean | null
+  beforeVersion: number | null
+  afterVersion: number | null
+  versionChanged: boolean
+  unknownIndexes: number[]
+}
+
 export type PullRarity = 'common' | 'rare' | 'epic'
 
 export interface PullResult {

@@ -10,6 +10,8 @@ const props = defineProps<{
   epics: BaselineEpic[]
   previewGems: number
   selectedModules: Set<string>
+  bannerLabel?: string
+  epicPoolCount?: number
 }>()
 
 const emit = defineEmits<{
@@ -67,8 +69,8 @@ function isTarget(id: string) {
   <section class="card-surface panel">
     <div class="panel-header">
       <div class="tag-group">
-        <span class="tag-primary">표준 배너</span>
-        <span class="tag-muted">에픽 28종</span>
+        <span class="tag-primary">{{ bannerLabel ?? '표준 배너' }}</span>
+        <span class="tag-muted">에픽 {{ epicPoolCount ?? 28 }}종</span>
       </div>
       <div class="gems-control">
         <input

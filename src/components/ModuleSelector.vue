@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { MODULES_BY_SLOT, SLOTS } from '@/data/modules'
+import { computed } from 'vue'
+import { MODULES, SLOTS } from '@/data/modules'
+import type { ModuleItem, SlotId } from '@/types/module'
 
-defineProps<{
+const props = defineProps<{
   selectedModules: Set<string>
+  modules?: ModuleItem[]
 }>()
 
 const emit = defineEmits<{
@@ -10,6 +13,16 @@ const emit = defineEmits<{
   selectAll: []
   selectNone: []
 }>()
+
+const modulesBySlot = computed<Record<SlotId, ModuleItem[]>>(() => {
+  const list = props.modules ?? MODULES
+  return {
+    cannon: list.filter((m) => m.slot === 'cannon'),
+    armor: list.filter((m) => m.slot === 'armor'),
+    generator: list.filter((m) => m.slot === 'generator'),
+    core: list.filter((m) => m.slot === 'core'),
+  }
+})
 </script>
 
 <template>
@@ -33,11 +46,11 @@ const emit = defineEmits<{
             <span class="slot-dot" :class="slot.dotClass"></span>
             {{ slot.name }}
           </span>
-          <span class="slot-count">7종</span>
+          <span class="slot-count">{{ modulesBySlot[slot.id].length }}종</span>
         </div>
 
         <button
-          v-for="mod in MODULES_BY_SLOT[slot.id]"
+          v-for="mod in modulesBySlot[slot.id]"
           :key="mod.id"
           type="button"
           class="mod-btn"

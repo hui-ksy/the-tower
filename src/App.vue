@@ -6,16 +6,22 @@ import ModuleSelector from '@/components/ModuleSelector.vue'
 import OptimizerPanel from '@/components/OptimizerPanel.vue'
 import ReachabilityPanel from '@/components/ReachabilityPanel.vue'
 import SaveHeader from '@/components/SaveHeader.vue'
+import UpdateVerifierPanel from '@/components/UpdateVerifierPanel.vue'
 import UpgradeRoiPanel from '@/components/UpgradeRoiPanel.vue'
-import { MODULES } from '@/data/modules'
-import type { OptMode, ParsedSaveInfo, ToastMessage } from '@/types/module'
+import type { OptMode, ParsedSaveInfo, PullRuleOverrides, ToastMessage } from '@/types/module'
 import {
   clearAuthSession,
   isPasscodeConfigured,
   isStoredSessionValid,
   verifyAndSavePasscode,
 } from '@/utils/auth'
-import { computeBaseline, runPathOptimization } from '@/utils/optimizer'
+import {
+  computeBaseline,
+  getAllEpicModules,
+  loadRuleOverrides,
+  runPathOptimization,
+  saveRuleOverrides,
+} from '@/utils/optimizer'
 import { parseSaveFile } from '@/utils/tds1'
 
 const activeTab = ref<'module' | 'reroll' | 'upgrade'>('module')
@@ -35,10 +41,21 @@ const budget = ref(2000)
 const optMode = ref<OptMode>('target_first')
 const selectedModules = ref<Set<string>>(new Set())
 const saveInfo = ref<ParsedSaveInfo | null>(null)
+const ruleOverrides = ref<PullRuleOverrides>(loadRuleOverrides())
 const isDragging = ref(false)
 const toasts = ref<ToastMessage[]>([])
 
 const isLoaded = computed(() => saveInfo.value !== null && seed.value.length > 0)
+
+const allEpicModules = computed(() => getAllEpicModules(ruleOverrides.value))
+
+const activeBannerLabel = computed(() => {
+  const r = ruleOverrides.value
+  if (r.featuredIndexes.length > 0 && r.featuredPct > 0) {
+    return `픽업 배너 (${r.featuredPct}%)`
+  }
+  return '표준 배너'
+})
 
 const engineCtx = computed(() => ({
   seed: seed.value,
@@ -46,7 +63,28 @@ const engineCtx = computed(() => ({
   rarePity: rarePity.value,
   versionNumber: versionNumber.value,
   fiveStarIndexes: fiveStarIndexes.value,
+  rules: ruleOverrides.value,
 }))
+
+function handleRuleOverridesUpdate(next: PullRuleOverrides) {
+  ruleOverrides.value = next
+  saveRuleOverrides(next)
+  const validIds = new Set(getAllEpicModules(next).map((m) => m.id))
+  const pruned = new Set(Array.from(selectedModules.value).filter((id) => validIds.has(id)))
+  if (pruned.size !== selectedModules.value.size) {
+    selectedModules.value = pruned
+  }
+}
+
+function applyParsedSave(parsed: ParsedSaveInfo, toastMsg?: string) {
+  saveInfo.value = parsed
+  seed.value = parsed.seed
+  pity.value = parsed.pity ?? 0
+  rarePity.value = parsed.rarePity ?? 0
+  versionNumber.value = parsed.versionNumber
+  fiveStarIndexes.value = parsed.fiveStarIndexes
+  if (toastMsg) showToast(toastMsg, 'success')
+}
 
 let toastSeq = 0
 function showToast(message: string, type: ToastMessage['type'] = 'info') {
@@ -81,7 +119,7 @@ function toggleModule(id: string) {
 }
 
 function selectAllModules() {
-  selectedModules.value = new Set(MODULES.map((m) => m.id))
+  selectedModules.value = new Set(allEpicModules.value.map((m) => m.id))
 }
 
 function selectNoModules() {
@@ -143,17 +181,11 @@ async function handleFileUpload(file: File) {
   }
   try {
     const parsed = await parseSaveFile(file)
-    saveInfo.value = parsed
-    seed.value = parsed.seed
-    pity.value = parsed.pity ?? 0
-    rarePity.value = parsed.rarePity ?? 0
-    versionNumber.value = parsed.versionNumber
-    fiveStarIndexes.value = parsed.fiveStarIndexes
-    showToast(
+    applyParsedSave(
+      parsed,
       parsed.hasRealRngState
         ? 'playerInfo.dat 복호화 및 연동이 완료되었습니다.'
         : '파일을 성공적으로 읽었습니다.',
-      'success',
     )
   } catch (err) {
     showToast(err instanceof Error ? err.message : '파일 복호화/파싱에 실패했습니다.', 'warn')
@@ -357,14 +389,27 @@ onUnmounted(() => {
       </nav>
 
       <template v-if="activeTab === 'module'">
+        <UpdateVerifierPanel
+          v-if="saveInfo"
+          :save-info="saveInfo"
+          :engine-ctx="engineCtx"
+          :rules="ruleOverrides"
+          @update:rules="handleRuleOverridesUpdate"
+          @apply-after-save="(s) => applyParsedSave(s, '뽑기 후 세이브를 현재 세이브로 교체했습니다.')"
+          @notify="(msg, type) => showToast(msg, type)"
+        />
+
         <div class="top-grid">
           <BaselinePanel
             v-model:preview-gems="previewGems"
             :epics="baselineEpics"
             :selected-modules="selectedModules"
+            :banner-label="activeBannerLabel"
+            :epic-pool-count="allEpicModules.length"
           />
           <ModuleSelector
             :selected-modules="selectedModules"
+            :modules="allEpicModules"
             @toggle="toggleModule"
             @select-all="selectAllModules"
             @select-none="selectNoModules"
@@ -383,6 +428,7 @@ onUnmounted(() => {
         <ReachabilityPanel
           :earliest-epic="optResult.earliestEpic"
           :selected-modules="selectedModules"
+          :modules="allEpicModules"
         />
       </template>
 

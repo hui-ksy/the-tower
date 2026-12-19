@@ -1,25 +1,28 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { MODULES, SLOT_MAP } from '@/data/modules'
-import type { EarliestEpicHit } from '@/types/module'
+import type { EarliestEpicHit, ModuleItem } from '@/types/module'
 
 const props = defineProps<{
   earliestEpic: Record<string, EarliestEpicHit>
   selectedModules: Set<string>
+  modules?: ModuleItem[]
 }>()
 
 type ReachFilter = 'all' | 'reachable' | 'selected'
 const filter = ref<ReachFilter>('all')
 
+const activeModules = computed(() => props.modules ?? MODULES)
+
 const allItems = computed(() =>
-  MODULES.map((mod) => ({
+  activeModules.value.map((mod) => ({
     module: mod,
     hit: props.earliestEpic[mod.id] ?? null,
   })),
 )
 
 const reachableCount = computed(() => allItems.value.filter((i) => i.hit !== null).length)
-const unreachableCount = computed(() => MODULES.length - reachableCount.value)
+const unreachableCount = computed(() => activeModules.value.length - reachableCount.value)
 
 const filteredItems = computed(() => {
   let list = allItems.value
@@ -41,7 +44,7 @@ const filteredItems = computed(() => {
   <section class="card-surface reach-section">
     <div class="reach-header">
       <div>
-        <h2 class="reach-title">전체 28종 에픽 최단 도달 탐색</h2>
+        <h2 class="reach-title">전체 {{ activeModules.length }}종 에픽 최단 도달 탐색</h2>
         <p class="reach-sub">
           현재 예산 내에서 방어구 3종 금지 전환을 활용했을 때 각 에픽 모듈을 가장 빠르게 획득할 수 있는 회차와 보석 비용입니다.
         </p>
