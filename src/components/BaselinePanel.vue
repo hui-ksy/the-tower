@@ -9,6 +9,7 @@ const MAX_GEMS = 200000
 const props = defineProps<{
   epics: BaselineEpic[]
   previewGems: number
+  banOn?: boolean
   selectedModules: Set<string>
   bannerLabel?: string
   epicPoolCount?: number
@@ -16,7 +17,14 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:previewGems': [gems: number]
+  'update:banOn': [banOn: boolean]
 }>()
+
+const isBanOn = computed(() => Boolean(props.banOn))
+
+function setBanOn(next: boolean) {
+  emit('update:banOn', next)
+}
 
 const gemsDraft = ref(String(props.previewGems))
 const previewCount = computed(() => Math.max(1, Math.floor(props.previewGems / 20)))
@@ -89,10 +97,37 @@ function isTarget(id: string) {
       </div>
     </div>
 
-    <div class="summary-box">
+    <div class="mode-toggle" role="group" aria-label="기본 뽑기 방식 선택">
+      <button
+        type="button"
+        class="mode-toggle-btn"
+        :class="{ active: !isBanOn }"
+        :aria-pressed="!isBanOn"
+        @click="setBanOn(false)"
+      >
+        그냥 뽑기
+      </button>
+      <button
+        type="button"
+        class="mode-toggle-btn"
+        :class="{ 'active-ban': isBanOn }"
+        :aria-pressed="isBanOn"
+        @click="setBanOn(true)"
+      >
+        방어구 3종 밴 뽑기
+      </button>
+    </div>
+
+    <div class="summary-box" :class="{ 'summary-box-ban': isBanOn }">
       <div>
-        <div class="summary-label">기본 경로 (금지 없음) 다음 에픽</div>
-        <div class="summary-value-primary">
+        <div class="summary-label" :class="{ 'summary-label-ban': isBanOn }">
+          {{
+            isBanOn
+              ? '방어구 3종 밴 (체력 재생·방어 %·절대 방어) 다음 에픽'
+              : '그냥 뽑기 (금지 없음) 다음 에픽'
+          }}
+        </div>
+        <div class="summary-value-primary" :class="{ 'summary-value-ban': isBanOn }">
           <template v-if="epics.length > 0">
             {{ epics[0]!.pull }}번째 · {{ epics[0]!.module.name }}
             ({{ epics[0]!.gems.toLocaleString() }}보석)
@@ -202,6 +237,52 @@ function isTarget(id: string) {
   white-space: nowrap;
 }
 
+.mode-toggle {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg-inner);
+  border: 1px solid var(--border-strong);
+  margin-bottom: 12px;
+}
+
+.mode-toggle-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 30px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.mode-toggle-btn:hover {
+  color: #ffffff;
+}
+
+.mode-toggle-btn.active {
+  background: #4f46e5;
+  color: #ffffff;
+  box-shadow: 0 4px 12px -4px rgba(79, 70, 229, 0.8);
+}
+
+.mode-toggle-btn.active-ban {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+  box-shadow: 0 4px 12px -4px rgba(245, 158, 11, 0.45);
+}
+
 .summary-box {
   display: flex;
   align-items: center;
@@ -212,6 +293,12 @@ function isTarget(id: string) {
   background: var(--bg-inner);
   border: 1px solid var(--border-subtle);
   margin-bottom: 12px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.summary-box-ban {
+  background: rgba(120, 53, 15, 0.18);
+  border-color: rgba(245, 158, 11, 0.38);
 }
 
 .summary-label {
@@ -219,11 +306,19 @@ function isTarget(id: string) {
   color: var(--text-secondary);
 }
 
+.summary-label-ban {
+  color: #fcd34d;
+}
+
 .summary-value-primary {
   margin-top: 3px;
   font-size: 0.9rem;
   font-weight: 700;
   color: #a5b4fc;
+}
+
+.summary-value-ban {
+  color: #fde68a;
 }
 
 .summary-right {

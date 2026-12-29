@@ -397,7 +397,11 @@ export function simulateSinglePull(
   }
 }
 
-export function computeBaseline(ctx: EngineContext, count: number): BaselineEpic[] {
+export function computeBaseline(
+  ctx: EngineContext,
+  count: number,
+  banOn = false,
+): BaselineEpic[] {
   const substatDraws = getSubstatDraws(ctx.rules)
   const maxDrawsPerPull = Math.max(substatDraws.common, substatDraws.rare, substatDraws.epic) + 2
   const startOffset = ctx.rules?.streamOffset ?? 0
@@ -417,7 +421,7 @@ export function computeBaseline(ctx: EngineContext, count: number): BaselineEpic
       offset,
       epicPity,
       rarePity,
-      false,
+      banOn,
       bands,
       consumePity,
       substatDraws,

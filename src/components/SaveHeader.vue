@@ -8,7 +8,6 @@ defineProps<{
 
 const emit = defineEmits<{
   upload: [file: File]
-  openLogin: []
   logout: []
 }>()
 
@@ -61,22 +60,7 @@ function onFileChange(event: Event) {
           다른 .dat 불러오기
         </label>
         <button
-          v-if="!isAuthenticated"
-          type="button"
-          class="auth-btn auth-btn-login"
-          @click="emit('openLogin')"
-        >
-          <svg class="icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-            />
-          </svg>
-          로그인
-        </button>
-        <button
-          v-else
+          v-if="isAuthenticated"
           type="button"
           class="auth-btn auth-btn-logout"
           @click="emit('logout')"
@@ -189,18 +173,6 @@ function onFileChange(event: Event) {
   font-weight: 600;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.auth-btn-login {
-  background: rgba(79, 70, 229, 0.2);
-  color: #e0e7ff;
-  border: 1px solid rgba(129, 140, 248, 0.45);
-}
-
-.auth-btn-login:hover {
-  background: #4f46e5;
-  color: #ffffff;
-  border-color: #6366f1;
 }
 
 .auth-btn-logout {

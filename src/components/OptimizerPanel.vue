@@ -85,7 +85,9 @@ function buildScheduleText(): string {
   const lines = [
     `[더 타워 모듈 최적 경로] 목표 ${res.targetCount}개 / 전체 ${res.epicCount}개 / ${res.bestGems}보석(${res.bestPulls}뽑)`,
     ...phases.value.map((p, idx) => {
-      const range = p.start === p.end ? `${p.start}뽑` : `${p.start}~${p.end}뽑`
+      const count = p.items.length
+      const range =
+        p.start === p.end ? `${p.start}뽑 (${count}번)` : `${p.start}~${p.end}뽑 (${count}번)`
       const mode = p.banOn ? '방어구 3종 금지 ON' : '금지 OFF'
       const epics = p.items
         .filter((i) => i.result.rarity === 'epic' && i.result.module)
@@ -239,8 +241,8 @@ function buildScheduleText(): string {
                 {{ idx + 1 }}.
                 {{
                   phase.start === phase.end
-                    ? `${phase.start}번째 뽑기`
-                    : `${phase.start}~${phase.end}번째 뽑기`
+                    ? `${phase.start}번째 뽑기 (${phase.items.length}번)`
+                    : `${phase.start}~${phase.end}번째 뽑기 (${phase.items.length}번)`
                 }}
               </span>
               <span v-if="phase.banOn" class="ban-badge ban-on">

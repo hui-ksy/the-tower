@@ -27,7 +27,6 @@ import { parseSaveFile } from '@/utils/tds1'
 const activeTab = ref<'module' | 'reroll' | 'upgrade'>('module')
 const isAuthenticated = ref(false)
 const passcodeConfigured = isPasscodeConfigured()
-const showLoginModal = ref(false)
 const passcodeInput = ref('')
 const loginError = ref('')
 const isVerifyingPasscode = ref(false)
@@ -36,8 +35,8 @@ const pity = ref(0)
 const rarePity = ref(0)
 const versionNumber = ref<number | null>(null)
 const fiveStarIndexes = ref<number[]>([])
-const previewGems = ref(6000)
-const budget = ref(2000)
+const baselineBanOn = ref(false)
+const budget = ref(6000)
 const optMode = ref<OptMode>('target_first')
 const selectedModules = ref<Set<string>>(new Set())
 const saveInfo = ref<ParsedSaveInfo | null>(null)
@@ -97,8 +96,8 @@ function showToast(message: string, type: ToastMessage['type'] = 'info') {
 
 const baselineEpics = computed(() => {
   if (!isLoaded.value) return []
-  const count = Math.max(1, Math.floor(previewGems.value / 20))
-  return computeBaseline(engineCtx.value, count)
+  const count = Math.max(1, Math.floor(budget.value / 20))
+  return computeBaseline(engineCtx.value, count, baselineBanOn.value)
 })
 
 const optResult = computed(() => {
@@ -141,7 +140,6 @@ async function handleLoginSubmit() {
     const ok = await verifyAndSavePasscode(passcodeInput.value)
     if (ok) {
       isAuthenticated.value = true
-      showLoginModal.value = false
       passcodeInput.value = ''
       loginError.value = ''
       showToast('로그인되었습니다. 이제 playerInfo.dat 파일을 선택할 수 있습니다.', 'success')
@@ -167,16 +165,9 @@ function handleLogout() {
   showToast('로그아웃되었습니다.', 'info')
 }
 
-function openLoginModal() {
-  loginError.value = ''
-  passcodeInput.value = ''
-  showLoginModal.value = true
-}
-
 async function handleFileUpload(file: File) {
   if (!isAuthenticated.value) {
     showToast('로그인한 사용자만 파일을 선택할 수 있습니다.', 'warn')
-    openLoginModal()
     return
   }
   try {
@@ -245,7 +236,6 @@ function onDrop(e: DragEvent) {
   isDragging.value = false
   if (!isAuthenticated.value) {
     showToast('로그인 후 파일을 불러올 수 있습니다.', 'warn')
-    openLoginModal()
     return
   }
   const file = e.dataTransfer?.files?.[0]
@@ -279,43 +269,11 @@ onUnmounted(() => {
     </div>
   </div>
 
-  <div v-if="showLoginModal && !isAuthenticated" class="modal-backdrop" @click.self="showLoginModal = false">
-    <div class="card-surface login-modal" role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
-      <div class="login-modal-header">
-        <h2 id="login-modal-title" class="login-modal-title">접근 잠금 해제</h2>
-        <button type="button" class="modal-close-btn" aria-label="닫기" @click="showLoginModal = false">
-          ✕
-        </button>
-      </div>
-      <p class="login-modal-desc">
-        파일 업로드 기능을 사용하려면 패스코드를 입력해 주세요.
-      </p>
-      <form class="login-form" @submit.prevent="handleLoginSubmit">
-        <input
-          v-model="passcodeInput"
-          type="password"
-          autocomplete="current-password"
-          placeholder="패스코드 입력"
-          class="passcode-input"
-          autofocus
-        />
-        <button type="submit" class="empty-upload-btn login-submit-btn" :disabled="isVerifyingPasscode">
-          {{ isVerifyingPasscode ? '확인 중...' : '로그인' }}
-        </button>
-      </form>
-      <p v-if="loginError" class="login-error">{{ loginError }}</p>
-      <p v-if="!passcodeConfigured" class="login-hint">
-        프로젝트 루트에 <code>.env.local</code> 파일을 만들고 <code>VITE_APP_PASSCODE=비밀번호</code>를 설정한 뒤 서버를 재시작하세요.
-      </p>
-    </div>
-  </div>
-
   <main class="app-container">
     <SaveHeader
       :save-info="saveInfo"
       :is-authenticated="isAuthenticated"
       @upload="handleFileUpload"
-      @open-login="openLoginModal"
       @logout="handleLogout"
     />
 
@@ -401,7 +359,8 @@ onUnmounted(() => {
 
         <div class="top-grid">
           <BaselinePanel
-            v-model:preview-gems="previewGems"
+            v-model:preview-gems="budget"
+            v-model:ban-on="baselineBanOn"
             :epics="baselineEpics"
             :selected-modules="selectedModules"
             :banner-label="activeBannerLabel"
@@ -410,6 +369,7 @@ onUnmounted(() => {
           <ModuleSelector
             :selected-modules="selectedModules"
             :modules="allEpicModules"
+            :owned-modules="saveInfo?.reroll?.modules ?? []"
             @toggle="toggleModule"
             @select-all="selectAllModules"
             @select-none="selectNoModules"
@@ -622,74 +582,6 @@ onUnmounted(() => {
   border-radius: 6px;
   background: rgba(15, 23, 42, 0.85);
   color: #fde68a;
-}
-
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  background: rgba(2, 6, 23, 0.72);
-  backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-}
-
-.login-modal {
-  width: 100%;
-  max-width: 380px;
-  padding: 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.login-modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.login-modal-title {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
-  color: #ffffff;
-}
-
-.modal-close-btn {
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 1rem;
-  cursor: pointer;
-  padding: 4px 6px;
-  border-radius: 8px;
-}
-
-.modal-close-btn:hover {
-  color: #ffffff;
-  background: rgba(148, 163, 184, 0.14);
-}
-
-.login-modal-desc {
-  margin: 0;
-  font-size: 0.84rem;
-  color: var(--text-secondary);
-}
-
-.login-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.login-submit-btn {
-  margin-top: 0;
-  border: none;
-  text-align: center;
 }
 
 .tab-bar {

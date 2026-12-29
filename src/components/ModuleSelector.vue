@@ -1,11 +1,42 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { MODULES, SLOTS } from '@/data/modules'
-import type { ModuleItem, SlotId } from '@/types/module'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import {
+  getModuleUniqueDesc,
+  getTierKeyFromRarity,
+  MODULE_TIER_META,
+  type ModuleTierKey,
+} from '@/data/moduleDescriptions'
+import { getEpicCopiesForRarity, getModuleRarityName } from '@/data/moduleOptions'
+import { MODULES, SLOT_MAP, SLOTS } from '@/data/modules'
+import type { ModuleItem, SavedModuleItem, SlotId } from '@/types/module'
+
+interface OwnedModuleSummary {
+  copies: number
+  maxRarity: number
+  breakdown: string
+}
+
+interface TooltipPosition {
+  left: number
+  top: number
+  placement: 'top' | 'bottom'
+}
+
+const EMPTY_OWNED_SUMMARY: OwnedModuleSummary = {
+  copies: 0,
+  maxRarity: 0,
+  breakdown: '',
+}
+
+const TOOLTIP_WIDTH = 320
+const TOOLTIP_ESTIMATED_HEIGHT = 240
+const VIEWPORT_MARGIN = 12
+const TOOLTIP_GAP = 10
 
 const props = defineProps<{
   selectedModules: Set<string>
   modules?: ModuleItem[]
+  ownedModules?: SavedModuleItem[]
 }>()
 
 const emit = defineEmits<{
@@ -13,6 +44,9 @@ const emit = defineEmits<{
   selectAll: []
   selectNone: []
 }>()
+
+const hoveredMod = ref<ModuleItem | null>(null)
+const tooltipPos = ref<TooltipPosition | null>(null)
 
 const modulesBySlot = computed<Record<SlotId, ModuleItem[]>>(() => {
   const list = props.modules ?? MODULES
@@ -22,6 +56,118 @@ const modulesBySlot = computed<Record<SlotId, ModuleItem[]>>(() => {
     generator: list.filter((m) => m.slot === 'generator'),
     core: list.filter((m) => m.slot === 'core'),
   }
+})
+
+const ownedByInfoIndex = computed<Map<number, OwnedModuleSummary>>(() => {
+  const grouped = new Map<number, { copies: number; maxRarity: number; rarityCounts: Map<number, number> }>()
+  for (const item of props.ownedModules ?? []) {
+    const copies = getEpicCopiesForRarity(item.rarity)
+    if (copies <= 0) continue
+    let entry = grouped.get(item.infoIndex)
+    if (!entry) {
+      entry = { copies: 0, maxRarity: 0, rarityCounts: new Map() }
+      grouped.set(item.infoIndex, entry)
+    }
+    entry.copies += copies
+    if (item.rarity > entry.maxRarity) entry.maxRarity = item.rarity
+    entry.rarityCounts.set(item.rarity, (entry.rarityCounts.get(item.rarity) ?? 0) + 1)
+  }
+
+  const summary = new Map<number, OwnedModuleSummary>()
+  for (const [infoIndex, entry] of grouped.entries()) {
+    const breakdown = Array.from(entry.rarityCounts.entries())
+      .sort((a, b) => b[0] - a[0])
+      .map(([rarity, count]) => `${getModuleRarityName(rarity)} ×${count}`)
+      .join(', ')
+    summary.set(infoIndex, {
+      copies: entry.copies,
+      maxRarity: entry.maxRarity,
+      breakdown,
+    })
+  }
+  return summary
+})
+
+function getOwnedSummary(infoIndex: number): OwnedModuleSummary {
+  return ownedByInfoIndex.value.get(infoIndex) ?? EMPTY_OWNED_SUMMARY
+}
+
+function getOwnedBadgeClass(infoIndex: number): string {
+  const info = getOwnedSummary(infoIndex)
+  if (info.copies <= 0) return 'owned-zero'
+  if (info.maxRarity >= 10) return 'owned-ancestral'
+  return 'owned-has'
+}
+
+const hoveredOwned = computed(() =>
+  hoveredMod.value ? getOwnedSummary(hoveredMod.value.infoIndex) : EMPTY_OWNED_SUMMARY,
+)
+
+const hoveredDesc = computed(() =>
+  hoveredMod.value ? getModuleUniqueDesc(hoveredMod.value.infoIndex) : null,
+)
+
+const hoveredTierKey = computed<ModuleTierKey | null>(() =>
+  getTierKeyFromRarity(hoveredOwned.value.maxRarity),
+)
+
+const hoveredDescParts = computed<{ text: string; isValue: boolean }[]>(() => {
+  const desc = hoveredDesc.value
+  if (!desc) return []
+  const tierKey = hoveredTierKey.value
+  const valueText = tierKey ? desc.values[tierKey] : `${desc.values.epic}~${desc.values.ancestral}`
+  const segments = desc.desc.split('{v}')
+  const out: { text: string; isValue: boolean }[] = []
+  segments.forEach((seg, idx) => {
+    if (seg) out.push({ text: seg, isValue: false })
+    if (idx < segments.length - 1) out.push({ text: valueText, isValue: true })
+  })
+  return out
+})
+
+const tooltipInlineStyle = computed(() => {
+  const pos = tooltipPos.value
+  if (!pos) return {}
+  return {
+    left: `${pos.left}px`,
+    top: `${pos.top}px`,
+    transform: pos.placement === 'top' ? 'translateY(-100%)' : 'translateY(0)',
+  }
+})
+
+function showTooltip(mod: ModuleItem, event: Event) {
+  const el = event.currentTarget as HTMLElement | null
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  const vw = window.innerWidth
+  const width = Math.min(TOOLTIP_WIDTH, vw - VIEWPORT_MARGIN * 2)
+  const centerX = rect.left + rect.width / 2
+  const clampedLeft = Math.max(
+    VIEWPORT_MARGIN,
+    Math.min(centerX - width / 2, vw - VIEWPORT_MARGIN - width),
+  )
+  const showBelow = rect.top < TOOLTIP_ESTIMATED_HEIGHT + TOOLTIP_GAP + VIEWPORT_MARGIN
+  hoveredMod.value = mod
+  tooltipPos.value = {
+    left: clampedLeft,
+    top: showBelow ? rect.bottom + TOOLTIP_GAP : rect.top - TOOLTIP_GAP,
+    placement: showBelow ? 'bottom' : 'top',
+  }
+}
+
+function hideTooltip() {
+  hoveredMod.value = null
+  tooltipPos.value = null
+}
+
+onMounted(() => {
+  window.addEventListener('scroll', hideTooltip, { capture: true, passive: true })
+  window.addEventListener('resize', hideTooltip, { passive: true })
+})
+
+onUnmounted(() => {
+  window.removeEventListener('scroll', hideTooltip, { capture: true })
+  window.removeEventListener('resize', hideTooltip)
 })
 </script>
 
@@ -56,6 +202,10 @@ const modulesBySlot = computed<Record<SlotId, ModuleItem[]>>(() => {
           class="mod-btn"
           :class="{ checked: selectedModules.has(mod.id) }"
           @click="emit('toggle', mod.id)"
+          @mouseenter="showTooltip(mod, $event)"
+          @mouseleave="hideTooltip"
+          @focus="showTooltip(mod, $event)"
+          @blur="hideTooltip"
         >
           <span class="checkbox" :class="{ checked: selectedModules.has(mod.id) }">
             <svg
@@ -70,9 +220,64 @@ const modulesBySlot = computed<Record<SlotId, ModuleItem[]>>(() => {
             </svg>
           </span>
           <span class="mod-name">{{ mod.name }}</span>
+          <span class="owned-count mono" :class="getOwnedBadgeClass(mod.infoIndex)">
+            {{ getOwnedSummary(mod.infoIndex).copies }}개
+          </span>
         </button>
       </div>
     </div>
+
+    <Teleport to="body">
+      <div
+        v-if="hoveredMod && tooltipPos"
+        class="mod-tooltip"
+        :style="tooltipInlineStyle"
+        role="tooltip"
+      >
+        <div class="tooltip-head">
+          <div class="tooltip-title-wrap">
+            <span class="slot-dot" :class="SLOT_MAP[hoveredMod.slot].dotClass"></span>
+            <div class="tooltip-names">
+              <span class="tooltip-ko">{{ hoveredMod.name }}</span>
+              <span v-if="hoveredDesc" class="tooltip-en">{{ hoveredDesc.enName }}</span>
+            </div>
+          </div>
+          <span class="tooltip-owned-badge mono" :class="getOwnedBadgeClass(hoveredMod.infoIndex)">
+            {{ hoveredOwned.copies > 0 ? `보유 ${hoveredOwned.copies}개` : '미보유' }}
+          </span>
+        </div>
+
+        <p v-if="hoveredOwned.breakdown" class="tooltip-breakdown">
+          {{ hoveredOwned.breakdown }}
+        </p>
+
+        <p v-if="hoveredDesc" class="tooltip-desc">
+          <template v-for="(part, i) in hoveredDescParts" :key="i">
+            <strong
+              v-if="part.isValue"
+              class="tooltip-value"
+              :class="hoveredTierKey ? `tier-text-${hoveredTierKey}` : 'tier-text-range'"
+            >
+              {{ part.text }}
+            </strong>
+            <template v-else>{{ part.text }}</template>
+          </template>
+        </p>
+        <p v-else class="tooltip-empty">등록된 고유 효과 설명이 없습니다.</p>
+
+        <div v-if="hoveredDesc" class="tooltip-tiers">
+          <div
+            v-for="tier in MODULE_TIER_META"
+            :key="tier.key"
+            class="tier-cell"
+            :class="[`tier-${tier.key}`, { active: hoveredTierKey === tier.key }]"
+          >
+            <span class="tier-label">{{ tier.label }}</span>
+            <span class="tier-val mono">{{ hoveredDesc.values[tier.key] }}</span>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </section>
 </template>
 
@@ -233,8 +438,216 @@ const modulesBySlot = computed<Record<SlotId, ModuleItem[]>>(() => {
 }
 
 .mod-name {
+  flex: 1;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.owned-count {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+}
+
+.owned-zero {
+  color: var(--text-muted);
+  background: rgba(15, 23, 42, 0.5);
+  border-color: rgba(148, 163, 184, 0.1);
+}
+
+.owned-has {
+  color: #e2e8f0;
+  background: rgba(51, 65, 85, 0.72);
+  border-color: rgba(148, 163, 184, 0.24);
+}
+
+.owned-ancestral {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
+.mod-btn.checked .owned-zero {
+  color: #94a3b8;
+  background: rgba(15, 23, 42, 0.45);
+  border-color: rgba(129, 140, 248, 0.22);
+}
+
+.mod-btn.checked .owned-has {
+  color: #f8fafc;
+  background: rgba(99, 102, 241, 0.32);
+  border-color: rgba(129, 140, 248, 0.42);
+}
+
+.mod-tooltip {
+  position: fixed;
+  z-index: 100;
+  pointer-events: none;
+  width: min(320px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(10, 15, 28, 0.96);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 18px 40px -12px rgba(2, 6, 23, 0.92), 0 0 0 1px rgba(99, 102, 241, 0.14);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tooltip-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tooltip-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tooltip-names {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tooltip-ko {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f8fafc;
+  line-height: 1.25;
+}
+
+.tooltip-en {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-muted);
+  line-height: 1.25;
+  margin-top: 1px;
+}
+
+.tooltip-owned-badge {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+}
+
+.tooltip-breakdown {
+  margin: -2px 0 0;
+  font-size: 11px;
+  color: #cbd5e1;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: rgba(30, 41, 59, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.tooltip-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #cbd5e1;
+  word-break: keep-all;
+}
+
+.tooltip-empty {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.tooltip-value {
+  font-weight: 700;
+}
+
+.tier-text-epic { color: #d8b4fe; }
+.tier-text-legendary { color: #fcd34d; }
+.tier-text-mythic { color: #fda4af; }
+.tier-text-ancestral { color: #6ee7b7; }
+.tier-text-range { color: #a5b4fc; }
+
+.tooltip-tiers {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.tier-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 4px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  text-align: center;
+}
+
+.tier-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.tier-val {
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.tier-epic.active {
+  background: rgba(168, 85, 247, 0.18);
+  border-color: rgba(192, 132, 252, 0.65);
+}
+.tier-epic.active .tier-label,
+.tier-epic.active .tier-val {
+  color: #e9d5ff;
+}
+
+.tier-legendary.active {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.65);
+}
+.tier-legendary.active .tier-label,
+.tier-legendary.active .tier-val {
+  color: #fef3c7;
+}
+
+.tier-mythic.active {
+  background: rgba(244, 63, 94, 0.18);
+  border-color: rgba(251, 113, 133, 0.65);
+}
+.tier-mythic.active .tier-label,
+.tier-mythic.active .tier-val {
+  color: #ffe4e6;
+}
+
+.tier-ancestral.active {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(52, 211, 153, 0.7);
+}
+.tier-ancestral.active .tier-label,
+.tier-ancestral.active .tier-val {
+  color: #d1fae5;
 }
 </style>

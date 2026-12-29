@@ -50,6 +50,21 @@ export const MODULE_RARITY_LEVEL_CAPS: Record<number, number> = {
   15: 300,
 }
 
+export const MODULE_RARITY_EPIC_COPIES: Record<number, number> = {
+  4: 1,
+  5: 2,
+  6: 2,
+  7: 4,
+  8: 4,
+  9: 4,
+  10: 8,
+  11: 10,
+  12: 12,
+  13: 14,
+  14: 16,
+  15: 18,
+}
+
 export const MODULE_EFFECT_SLOT_REQUIRED_LEVEL = [0, 0, 41, 101, 141, 161, 201, 241] as const
 
 export const MODULE_BAN_MAX_LEVELS: Record<SlotId, number> = {
@@ -639,6 +654,11 @@ export function getModuleRarityName(rarity: number): string {
 export function getModuleRarityLevelCap(rarity: number): number {
   const n = Math.floor(Number(rarity) || 0)
   return MODULE_RARITY_LEVEL_CAPS[n] ?? 300
+}
+
+export function getEpicCopiesForRarity(rarity: number): number {
+  const n = Math.floor(Number(rarity) || 0)
+  return MODULE_RARITY_EPIC_COPIES[n] ?? 0
 }
 
 export function getModuleDisplayName(infoIndex: number): string {

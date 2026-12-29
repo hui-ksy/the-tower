@@ -49,7 +49,7 @@ select {
 }
 
 .app-container {
-  max-width: 1152px;
+  max-width: 1240px;
   margin: 0 auto;
   padding: 20px 14px 40px;
   display: flex;
@@ -87,7 +87,7 @@ select {
 
 @media (min-width: 1024px) {
   .top-grid {
-    grid-template-columns: 5fr 7fr;
+    grid-template-columns: minmax(350px, 4fr) minmax(0, 8fr);
     gap: 20px;
   }
 }
