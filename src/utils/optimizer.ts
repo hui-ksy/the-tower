@@ -11,10 +11,12 @@ import type {
   CustomEpicModule,
   EarliestEpicHit,
   ModuleItem,
+  OptBannerMode,
   OptimizationResult,
   OptMode,
   ParsedSaveInfo,
   PathStep,
+  PullBanner,
   PullRarity,
   PullResult,
   PullRuleOverrides,
@@ -448,9 +450,12 @@ interface DPNode {
   targetCount: number
   epicCount: number
   toggles: number
+  bannerSwitches: number
   lastBan: boolean
+  lastBanner: PullBanner
   parent: DPNode | null
   actionBan: boolean
+  actionBanner: PullBanner
   pullResult: PullResult | null
   step: number
 }
@@ -460,6 +465,9 @@ export function runPathOptimization(
   budgetGems: number,
   optMode: OptMode,
   selectedSet: Set<string>,
+  options?: {
+    bannerMode?: OptBannerMode
+  },
 ): OptimizationResult {
   const maxPulls = Math.max(1, Math.floor(budgetGems / 20))
   const substatDraws = getSubstatDraws(ctx.rules)
@@ -467,11 +475,31 @@ export function runPathOptimization(
   const startOffset = ctx.rules?.streamOffset ?? 0
   const needed = Math.max(4000, maxPulls * maxDrawsPerPull + startOffset + 500)
   const stream = createRoll100Stream(ctx.seed, needed)
-  const bands = createPullBands(ctx.fiveStarIndexes, ctx.rules)
+
+  const hasPickup = Boolean(
+    ctx.rules && ctx.rules.featuredIndexes.length > 0 && ctx.rules.featuredPct > 0,
+  )
+  const effectiveBannerMode: OptBannerMode = hasPickup
+    ? (options?.bannerMode ?? 'mixed')
+    : 'standard'
+  const allowedBanners: PullBanner[] =
+    effectiveBannerMode === 'mixed'
+      ? ['standard', 'pickup']
+      : effectiveBannerMode === 'pickup'
+        ? ['pickup']
+        : ['standard']
+  const isMixed = allowedBanners.length > 1
+
+  const standardRules: PullRuleOverrides | undefined = ctx.rules
+    ? { ...ctx.rules, featuredIndexes: [], featuredPct: 0 }
+    : undefined
+  const standardBands = createPullBands(ctx.fiveStarIndexes, standardRules)
+  const pickupBands = hasPickup ? createPullBands(ctx.fiveStarIndexes, ctx.rules) : standardBands
   const consumePity = pityConsumesRarityRoll(ctx.versionNumber, ctx.rules)
 
   const earliestEpic: Record<string, EarliestEpicHit> = {}
   let frontier = new Map<string, DPNode>()
+  const initialBanner: PullBanner = allowedBanners[0]!
   const startNode: DPNode = {
     offset: startOffset,
     epicPity: ctx.epicPity,
@@ -479,13 +507,21 @@ export function runPathOptimization(
     targetCount: 0,
     epicCount: 0,
     toggles: 0,
+    bannerSwitches: 0,
     lastBan: false,
+    lastBanner: initialBanner,
     parent: null,
     actionBan: false,
+    actionBanner: initialBanner,
     pullResult: null,
     step: 0,
   }
-  frontier.set(`${startOffset}_${ctx.epicPity}_${ctx.rarePity}`, startNode)
+  frontier.set(
+    isMixed
+      ? `${startOffset}_${ctx.epicPity}_${ctx.rarePity}_${initialBanner}`
+      : `${startOffset}_${ctx.epicPity}_${ctx.rarePity}`,
+    startNode,
+  )
   let bestOverall = startNode
 
   function isBetter(a: DPNode, b: DPNode): boolean {
@@ -497,7 +533,8 @@ export function runPathOptimization(
       if (a.targetCount !== b.targetCount) return a.targetCount > b.targetCount
     }
     if (a.step !== b.step) return a.step < b.step
-    return a.toggles < b.toggles
+    if (a.toggles !== b.toggles) return a.toggles < b.toggles
+    return a.bannerSwitches < b.bannerSwitches
   }
 
   function isBetterSameStep(a: DPNode, b: DPNode): boolean {
@@ -508,7 +545,8 @@ export function runPathOptimization(
       if (a.epicCount !== b.epicCount) return a.epicCount > b.epicCount
       if (a.targetCount !== b.targetCount) return a.targetCount > b.targetCount
     }
-    return a.toggles < b.toggles
+    if (a.toggles !== b.toggles) return a.toggles < b.toggles
+    return a.bannerSwitches < b.bannerSwitches
   }
 
   for (let step = 1; step <= maxPulls; step++) {
@@ -516,56 +554,73 @@ export function runPathOptimization(
 
     for (const node of frontier.values()) {
       for (const banOn of [false, true]) {
-        const res = simulateSinglePull(
-          stream,
-          node.offset,
-          node.epicPity,
-          node.rarePity,
-          banOn,
-          bands,
-          consumePity,
-          substatDraws,
-        )
-        const isEpic = res.rarity === 'epic' && res.module !== null
-        const isTarget = isEpic && selectedSet.has(res.module!.id)
-        const toggled = step > 1 && banOn !== node.lastBan ? 1 : 0
+        let nonEpicCache: PullResult | null = null
 
-        const nextNode: DPNode = {
-          offset: res.nextOffset,
-          epicPity: res.nextPity,
-          rarePity: res.nextRarePity,
-          targetCount: node.targetCount + (isTarget ? 1 : 0),
-          epicCount: node.epicCount + (isEpic ? 1 : 0),
-          toggles: node.toggles + toggled,
-          lastBan: banOn,
-          parent: node,
-          actionBan: banOn,
-          pullResult: res,
-          step,
-        }
-
-        if (isEpic && res.module && !earliestEpic[res.module.id]) {
-          earliestEpic[res.module.id] = {
-            pull: step,
-            gems: step * 20,
-            module: res.module,
+        for (const banner of allowedBanners) {
+          const res: PullResult =
+            nonEpicCache !== null
+              ? nonEpicCache
+              : simulateSinglePull(
+                  stream,
+                  node.offset,
+                  node.epicPity,
+                  node.rarePity,
+                  banOn,
+                  banner === 'pickup' ? pickupBands : standardBands,
+                  consumePity,
+                  substatDraws,
+                )
+          if (nonEpicCache === null && res.rarity !== 'epic') {
+            nonEpicCache = res
           }
-        }
 
-        if (isBetter(nextNode, bestOverall)) {
-          bestOverall = nextNode
-        }
+          const isEpic = res.rarity === 'epic' && res.module !== null
+          const isTarget = isEpic && selectedSet.has(res.module!.id)
+          const toggled = step > 1 && banOn !== node.lastBan ? 1 : 0
+          const switched = step > 1 && banner !== node.lastBanner ? 1 : 0
 
-        const key = `${nextNode.offset}_${nextNode.epicPity}_${nextNode.rarePity}`
-        const existing = nextFrontier.get(key)
-        if (!existing || isBetterSameStep(nextNode, existing)) {
-          nextFrontier.set(key, nextNode)
+          const nextNode: DPNode = {
+            offset: res.nextOffset,
+            epicPity: res.nextPity,
+            rarePity: res.nextRarePity,
+            targetCount: node.targetCount + (isTarget ? 1 : 0),
+            epicCount: node.epicCount + (isEpic ? 1 : 0),
+            toggles: node.toggles + toggled,
+            bannerSwitches: node.bannerSwitches + switched,
+            lastBan: banOn,
+            lastBanner: banner,
+            parent: node,
+            actionBan: banOn,
+            actionBanner: banner,
+            pullResult: res,
+            step,
+          }
+
+          if (isEpic && res.module && !earliestEpic[res.module.id]) {
+            earliestEpic[res.module.id] = {
+              pull: step,
+              gems: step * 20,
+              module: res.module,
+            }
+          }
+
+          if (isBetter(nextNode, bestOverall)) {
+            bestOverall = nextNode
+          }
+
+          const key = isMixed
+            ? `${nextNode.offset}_${nextNode.epicPity}_${nextNode.rarePity}_${nextNode.lastBanner}`
+            : `${nextNode.offset}_${nextNode.epicPity}_${nextNode.rarePity}`
+          const existing = nextFrontier.get(key)
+          if (!existing || isBetterSameStep(nextNode, existing)) {
+            nextFrontier.set(key, nextNode)
+          }
         }
       }
     }
 
-    const beamTrigger = maxPulls <= 500 ? 1800 : maxPulls <= 2000 ? 450 : 180
-    const beamKeep = maxPulls <= 500 ? 1200 : maxPulls <= 2000 ? 300 : 120
+    const beamTrigger = maxPulls <= 500 ? 2000 : maxPulls <= 2000 ? 520 : 220
+    const beamKeep = maxPulls <= 500 ? 1400 : maxPulls <= 2000 ? 360 : 150
 
     if (nextFrontier.size > beamTrigger) {
       const sorted = Array.from(nextFrontier.values()).sort((a, b) =>
@@ -574,7 +629,10 @@ export function runPathOptimization(
       frontier = new Map()
       for (let i = 0; i < beamKeep; i++) {
         const n = sorted[i]!
-        frontier.set(`${n.offset}_${n.epicPity}_${n.rarePity}`, n)
+        const key = isMixed
+          ? `${n.offset}_${n.epicPity}_${n.rarePity}_${n.lastBanner}`
+          : `${n.offset}_${n.epicPity}_${n.rarePity}`
+        frontier.set(key, n)
       }
     } else {
       frontier = nextFrontier
@@ -587,6 +645,7 @@ export function runPathOptimization(
     steps.push({
       step: curr.step,
       banOn: curr.actionBan,
+      banner: curr.actionBanner,
       result: curr.pullResult,
     })
     curr = curr.parent
@@ -601,6 +660,8 @@ export function runPathOptimization(
     targetCount: bestOverall.targetCount,
     epicCount: bestOverall.epicCount,
     toggles: bestOverall.toggles,
+    bannerSwitches: bestOverall.bannerSwitches,
+    bannerMode: effectiveBannerMode,
     steps,
     earliestEpic,
   }
@@ -612,11 +673,12 @@ export function groupSchedulePhases(steps: PathStep[]): SchedulePhase[] {
   let current: SchedulePhase | null = null
 
   for (const s of steps) {
-    if (!current || current.banOn !== s.banOn) {
+    if (!current || current.banOn !== s.banOn || current.banner !== s.banner) {
       current = {
         start: s.step,
         end: s.step,
         banOn: s.banOn,
+        banner: s.banner,
         items: [s],
       }
       phases.push(current)

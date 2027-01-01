@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import BaselinePanel from '@/components/BaselinePanel.vue'
 import BattleTournamentPanel from '@/components/BattleTournamentPanel.vue'
 import ModuleRerollPanel from '@/components/ModuleRerollPanel.vue'
@@ -12,7 +12,7 @@ import SummaryExportModal from '@/components/SummaryExportModal.vue'
 import UpdateVerifierPanel from '@/components/UpdateVerifierPanel.vue'
 import UpgradeRoiPanel from '@/components/UpgradeRoiPanel.vue'
 import UwInfinityTimelinePanel from '@/components/UwInfinityTimelinePanel.vue'
-import type { OptMode, ParsedSaveInfo, PullRuleOverrides, ToastMessage } from '@/types/module'
+import type { OptBannerMode, OptMode, ParsedSaveInfo, PullRuleOverrides, ToastMessage } from '@/types/module'
 import {
   clearAuthSession,
   isPasscodeConfigured,
@@ -52,13 +52,41 @@ const versionNumber = ref<number | null>(null)
 const fiveStarIndexes = ref<number[]>([])
 const baselineBanOn = ref(false)
 const baselineBanner = ref<'standard' | 'pickup'>('standard')
-const optBanner = ref<'standard' | 'pickup'>('standard')
+const optBannerMode = ref<OptBannerMode>('mixed')
+const LS_KEY_SELECTED_MODULES = 'the_tower_selected_modules_v1'
+
+function loadSelectedModules(validIds: Set<string>): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(LS_KEY_SELECTED_MODULES)
+    if (!raw) return new Set()
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return new Set()
+    return new Set(parsed.filter((id): id is string => typeof id === 'string' && validIds.has(id)))
+  } catch {
+    return new Set()
+  }
+}
+
+function saveSelectedModules(set: Set<string>): void {
+  try {
+    window.localStorage.setItem(LS_KEY_SELECTED_MODULES, JSON.stringify(Array.from(set)))
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 const budget = ref(6000)
 const optMode = ref<OptMode>('target_first')
-const selectedModules = ref<Set<string>>(new Set())
-const saveInfo = ref<ParsedSaveInfo | null>(null)
 const ruleOverrides = ref<PullRuleOverrides>(loadRuleOverrides())
+const selectedModules = ref<Set<string>>(
+  loadSelectedModules(new Set(getAllEpicModules(ruleOverrides.value).map((m) => m.id))),
+)
+const saveInfo = ref<ParsedSaveInfo | null>(null)
 const remoteConfig = ref<RemoteSaveConfig>(loadRemoteSaveConfig())
+
+watch(selectedModules, (next) => {
+  saveSelectedModules(next)
+})
 const isFetchingRemote = ref(false)
 const showRemoteModal = ref(false)
 const showSummaryExportModal = ref(false)
@@ -112,10 +140,10 @@ function handleRuleOverridesUpdate(next: PullRuleOverrides) {
   const nextHasPickup = next.featuredIndexes.length > 0 && next.featuredPct > 0
   if (!nextHasPickup) {
     baselineBanner.value = 'standard'
-    optBanner.value = 'standard'
+    optBannerMode.value = 'standard'
   } else if (!prevHadPickup && nextHasPickup) {
     baselineBanner.value = 'pickup'
-    optBanner.value = 'pickup'
+    optBannerMode.value = 'mixed'
   }
   const validIds = new Set(getAllEpicModules(next).map((m) => m.id))
   const pruned = new Set(Array.from(selectedModules.value).filter((id) => validIds.has(id)))
@@ -165,15 +193,12 @@ const baselineEpics = computed(() => {
 
 const optResult = computed(() => {
   if (!isLoaded.value) return null
-  const ctx =
-    hasPickupBanner.value && optBanner.value === 'pickup'
-      ? engineCtx.value
-      : standardEngineCtx.value
   return runPathOptimization(
-    ctx,
+    engineCtx.value,
     budget.value,
     optMode.value,
     selectedModules.value,
+    { bannerMode: hasPickupBanner.value ? optBannerMode.value : 'standard' },
   )
 })
 
@@ -672,7 +697,7 @@ onUnmounted(() => {
         <OptimizerPanel
           v-model:budget="budget"
           v-model:opt-mode="optMode"
-          v-model:banner-view="optBanner"
+          v-model:banner-mode="optBannerMode"
           :result="optResult"
           :selected-modules="selectedModules"
           :save-gems="saveInfo?.gems ?? null"

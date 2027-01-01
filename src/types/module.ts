@@ -90,9 +90,14 @@ export interface BaselineEpic {
 
 export type OptMode = 'target_first' | 'epic_first'
 
+export type PullBanner = 'standard' | 'pickup'
+
+export type OptBannerMode = 'standard' | 'pickup' | 'mixed'
+
 export interface PathStep {
   step: number
   banOn: boolean
+  banner: PullBanner
   result: PullResult
 }
 
@@ -100,6 +105,7 @@ export interface SchedulePhase {
   start: number
   end: number
   banOn: boolean
+  banner: PullBanner
   items: PathStep[]
 }
 
@@ -117,6 +123,8 @@ export interface OptimizationResult {
   targetCount: number
   epicCount: number
   toggles: number
+  bannerSwitches: number
+  bannerMode: OptBannerMode
   steps: PathStep[]
   earliestEpic: Record<string, EarliestEpicHit>
 }

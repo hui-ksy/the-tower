@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { SLOT_MAP } from '@/data/modules'
-import type { OptimizationResult, OptMode } from '@/types/module'
+import type { OptBannerMode, OptimizationResult, OptMode } from '@/types/module'
 import { groupSchedulePhases } from '@/utils/optimizer'
 
 const MIN_BUDGET = 20
@@ -10,7 +10,7 @@ const MAX_BUDGET = 200000
 const props = defineProps<{
   budget: number
   optMode: OptMode
-  bannerView?: 'standard' | 'pickup'
+  bannerMode?: OptBannerMode
   hasPickupBanner?: boolean
   bannerLabel?: string
   result: OptimizationResult
@@ -21,14 +21,21 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:budget': [value: number]
   'update:optMode': [value: OptMode]
-  'update:bannerView': [value: 'standard' | 'pickup']
+  'update:bannerMode': [value: OptBannerMode]
   copySchedule: [text: string]
 }>()
 
-const isPickupActive = computed(() => Boolean(props.hasPickupBanner) && props.bannerView === 'pickup')
+const effectiveBannerMode = computed<OptBannerMode>(() => {
+  if (!props.hasPickupBanner) return 'standard'
+  return props.bannerMode ?? 'mixed'
+})
 
-function setBannerView(view: 'standard' | 'pickup') {
-  emit('update:bannerView', view)
+const showBannerTags = computed(
+  () => Boolean(props.hasPickupBanner) && effectiveBannerMode.value !== 'standard',
+)
+
+function setBannerMode(mode: OptBannerMode) {
+  emit('update:bannerMode', mode)
 }
 
 const budgetDraft = ref(String(props.budget))
@@ -92,19 +99,26 @@ function setMode(mode: OptMode) {
 
 function buildScheduleText(): string {
   const res = props.result
-  const bannerTag = isPickupActive.value ? (props.bannerLabel ?? '픽업 배너') : '표준 배너'
+  const bannerTag =
+    effectiveBannerMode.value === 'mixed'
+      ? `표준+픽업 자동 조합 (${props.bannerLabel ?? '픽업 배너'})`
+      : effectiveBannerMode.value === 'pickup'
+        ? (props.bannerLabel ?? '픽업 배너')
+        : '표준 배너'
   const lines = [
     `[더 타워 모듈 최적 경로 · ${bannerTag}] 목표 ${res.targetCount}개 / 전체 ${res.epicCount}개 / ${res.bestGems}보석(${res.bestPulls}뽑)`,
     ...phases.value.map((p, idx) => {
       const count = p.items.length
       const range =
         p.start === p.end ? `${p.start}뽑 (${count}번)` : `${p.start}~${p.end}뽑 (${count}번)`
-      const mode = p.banOn ? '방어구 3종 금지 ON' : '금지 OFF'
+      const bannerName = p.banner === 'pickup' ? '픽업 배너' : '표준 배너'
+      const banMode = p.banOn ? '방어구 3종 금지 ON' : '금지 OFF'
+      const modeLabel = showBannerTags.value ? `${bannerName} · ${banMode}` : banMode
       const epics = p.items
         .filter((i) => i.result.rarity === 'epic' && i.result.module)
         .map((i) => `${i.result.module!.name}(@${i.step}뽑/${(i.step * 20).toLocaleString()}보석)`)
         .join(', ')
-      return `${idx + 1}. ${range} [${mode}]${epics ? ' -> 에픽: ' + epics : ''}`
+      return `${idx + 1}. ${range} [${modeLabel}]${epics ? ' -> 에픽: ' + epics : ''}`
     }),
   ]
   return lines.join('\n')
@@ -118,14 +132,29 @@ function buildScheduleText(): string {
         <h2 class="section-title">
           전략 최적화
           <span class="title-badge">방어구 3종 금지 ON/OFF</span>
-          <span v-if="isPickupActive" class="title-badge title-badge-pickup">
+          <span
+            v-if="effectiveBannerMode === 'mixed'"
+            class="title-badge title-badge-mixed"
+          >
+            표준 + 픽업 자동 선택
+          </span>
+          <span
+            v-else-if="effectiveBannerMode === 'pickup'"
+            class="title-badge title-badge-pickup"
+          >
             {{ bannerLabel }}
           </span>
           <span v-else class="title-badge title-badge-std">표준 배너</span>
         </h2>
         <p class="section-sub">
-          예산 내에서 매 회차 <strong class="text-light">금지 해제 / 방어구 3종 금지(체력 재생·방어 %·절대 방어)</strong>
-          전환을 조합해 최적의 뽑기 순서를 탐색합니다.
+          <template v-if="effectiveBannerMode === 'mixed'">
+            예산 내에서 매 회차 <strong class="text-light">표준 배너 / 픽업 배너</strong> 선택과
+            <strong class="text-light">방어구 3종 금지 ON/OFF</strong>를 함께 조합해 목표 에픽에 맞는 최적 순서를 탐색합니다.
+          </template>
+          <template v-else>
+            예산 내에서 매 회차 <strong class="text-light">금지 해제 / 방어구 3종 금지(체력 재생·방어 %·절대 방어)</strong>
+            전환을 조합해 최적의 뽑기 순서를 탐색합니다.
+          </template>
         </p>
       </div>
 
@@ -159,27 +188,41 @@ function buildScheduleText(): string {
           <span class="field-hint">최대 200,000보석 (10,000뽑)</span>
         </div>
         <div v-if="hasPickupBanner" class="field">
-          <span class="field-label">적용 배너</span>
-          <div class="mode-toggle" role="group" aria-label="최적화 적용 배너">
+          <span class="field-label">배너 전략</span>
+          <div class="mode-toggle" role="group" aria-label="최적화 배너 전략">
             <button
               type="button"
               class="mode-toggle-btn"
-              :class="{ active: !isPickupActive }"
-              @click="setBannerView('standard')"
+              :class="{ 'active-mixed': effectiveBannerMode === 'mixed' }"
+              @click="setBannerMode('mixed')"
             >
-              표준 배너
+              표준+픽업 자동
             </button>
             <button
               type="button"
               class="mode-toggle-btn"
-              :class="{ 'active-pickup': isPickupActive }"
-              @click="setBannerView('pickup')"
+              :class="{ active: effectiveBannerMode === 'standard' }"
+              @click="setBannerMode('standard')"
             >
-              픽업 배너
+              표준만
+            </button>
+            <button
+              type="button"
+              class="mode-toggle-btn"
+              :class="{ 'active-pickup': effectiveBannerMode === 'pickup' }"
+              @click="setBannerMode('pickup')"
+            >
+              픽업만
             </button>
           </div>
           <span class="field-hint">
-            {{ isPickupActive ? bannerLabel : '표준 배너 확률 기준 탐색' }}
+            <template v-if="effectiveBannerMode === 'mixed'">
+              목표 에픽에 맞춰 표준·픽업 배너를 회차별로 자동 선택
+            </template>
+            <template v-else-if="effectiveBannerMode === 'pickup'">
+              {{ bannerLabel }} 단독 탐색
+            </template>
+            <template v-else>표준 배너 단독 탐색</template>
           </span>
         </div>
         <div class="field">
@@ -241,6 +284,9 @@ function buildScheduleText(): string {
             <span class="sep">·</span>
             <span class="metric-meta">
               전체 에픽 {{ result.epicCount }}개 · 금지 전환 {{ result.toggles }}회
+              <template v-if="effectiveBannerMode === 'mixed'">
+                · 배너 전환 {{ result.bannerSwitches }}회
+              </template>
             </span>
           </div>
           <button
@@ -261,6 +307,13 @@ function buildScheduleText(): string {
             >
               <span class="slot-dot" :class="SLOT_MAP[item.result.module!.slot].dotClass"></span>
               {{ item.result.module!.name }}
+              <span
+                v-if="effectiveBannerMode === 'mixed'"
+                class="chain-banner-tag"
+                :class="item.banner === 'pickup' ? 'chain-banner-pickup' : 'chain-banner-std'"
+              >
+                {{ item.banner === 'pickup' ? '픽업' : '표준' }}
+              </span>
               <span class="chain-step">@{{ item.step }}뽑 · {{ (item.step * 20).toLocaleString() }}💎</span>
             </span>
           </template>
@@ -270,9 +323,12 @@ function buildScheduleText(): string {
       <div class="phase-list">
         <div
           v-for="(phase, idx) in phases"
-          :key="`${phase.start}-${phase.end}`"
+          :key="`${phase.start}-${phase.end}-${phase.banner}-${phase.banOn}`"
           class="phase-card"
-          :class="{ 'phase-card-ban': phase.banOn }"
+          :class="{
+            'phase-card-ban': phase.banOn,
+            'phase-card-pickup': showBannerTags && phase.banner === 'pickup',
+          }"
         >
           <div class="phase-header">
             <div class="phase-title-group">
@@ -283,6 +339,13 @@ function buildScheduleText(): string {
                     ? `${phase.start}번째 뽑기 (${phase.items.length}번)`
                     : `${phase.start}~${phase.end}번째 뽑기 (${phase.items.length}번)`
                 }}
+              </span>
+              <span
+                v-if="showBannerTags"
+                class="banner-badge"
+                :class="phase.banner === 'pickup' ? 'banner-pickup' : 'banner-std'"
+              >
+                {{ phase.banner === 'pickup' ? '픽업 배너' : '표준 배너' }}
               </span>
               <span v-if="phase.banOn" class="ban-badge ban-on">
                 방어구 금지 ON: 체력 재생, 방어 %, 절대 방어
@@ -395,6 +458,12 @@ function buildScheduleText(): string {
   color: #e9d5ff;
 }
 
+.title-badge-mixed {
+  background: linear-gradient(90deg, rgba(79, 70, 229, 0.28), rgba(168, 85, 247, 0.3));
+  border-color: rgba(192, 132, 252, 0.5);
+  color: #f3e8ff;
+}
+
 .title-badge-std {
   background: rgba(30, 41, 59, 0.85);
   border-color: rgba(100, 116, 139, 0.35);
@@ -486,6 +555,12 @@ function buildScheduleText(): string {
   background: rgba(168, 85, 247, 0.3);
   color: #f3e8ff;
   box-shadow: 0 4px 12px -4px rgba(168, 85, 247, 0.6);
+}
+
+.mode-toggle-btn.active-mixed {
+  background: linear-gradient(90deg, #4f46e5, #9333ea);
+  color: #ffffff;
+  box-shadow: 0 4px 12px -4px rgba(147, 51, 234, 0.7);
 }
 
 .save-gem-btn {
@@ -641,6 +716,23 @@ function buildScheduleText(): string {
   opacity: 0.8;
 }
 
+.chain-banner-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+
+.chain-banner-pickup {
+  background: rgba(168, 85, 247, 0.28);
+  color: #e9d5ff;
+}
+
+.chain-banner-std {
+  background: rgba(71, 85, 105, 0.45);
+  color: #cbd5e1;
+}
+
 .phase-list {
   display: flex;
   flex-direction: column;
@@ -654,8 +746,32 @@ function buildScheduleText(): string {
   padding: 12px 14px;
 }
 
+.phase-card-pickup {
+  border-color: rgba(168, 85, 247, 0.35);
+}
+
 .phase-card-ban {
   border-color: rgba(244, 63, 94, 0.3);
+}
+
+.banner-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+}
+
+.banner-pickup {
+  background: rgba(168, 85, 247, 0.2);
+  border-color: rgba(192, 132, 252, 0.45);
+  color: #e9d5ff;
+}
+
+.banner-std {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(96, 165, 250, 0.35);
+  color: #bfdbfe;
 }
 
 .phase-header {
