@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { getEpicCopiesForRarity } from '@/data/moduleOptions'
 import { SLOT_MAP } from '@/data/modules'
-import type { OptBannerMode, OptimizationResult, OptMode } from '@/types/module'
+import type { OptBannerMode, OptimizationResult, OptMode, SavedModuleItem } from '@/types/module'
 import { groupSchedulePhases } from '@/utils/optimizer'
 
 const MIN_BUDGET = 20
@@ -15,6 +16,7 @@ const props = defineProps<{
   bannerLabel?: string
   result: OptimizationResult
   selectedModules: Set<string>
+  ownedModules?: SavedModuleItem[]
   saveGems: number | null
 }>()
 
@@ -49,9 +51,31 @@ watch(
   },
 )
 
-const epicsInPath = computed(() =>
-  props.result.steps.filter((s) => s.result.rarity === 'epic' && s.result.module !== null),
-)
+const ownedCopiesByInfoIndex = computed<Map<number, number>>(() => {
+  const map = new Map<number, number>()
+  for (const item of props.ownedModules ?? []) {
+    const copies = getEpicCopiesForRarity(item.rarity)
+    if (copies <= 0) continue
+    map.set(item.infoIndex, (map.get(item.infoIndex) ?? 0) + copies)
+  }
+  return map
+})
+
+const epicsInPath = computed(() => {
+  const running = new Map<number, number>()
+  return props.result.steps
+    .filter((s) => s.result.rarity === 'epic' && s.result.module !== null)
+    .map((s) => {
+      const idx = s.result.module!.infoIndex
+      const base = ownedCopiesByInfoIndex.value.get(idx) ?? 0
+      const nextAdded = (running.get(idx) ?? 0) + 1
+      running.set(idx, nextAdded)
+      return {
+        ...s,
+        ownedAfter: base + nextAdded,
+      }
+    })
+})
 
 const phases = computed(() => groupSchedulePhases(props.result.steps))
 
@@ -307,6 +331,7 @@ function buildScheduleText(): string {
             >
               <span class="slot-dot" :class="SLOT_MAP[item.result.module!.slot].dotClass"></span>
               {{ item.result.module!.name }}
+              <span class="chain-owned-after mono">{{ item.ownedAfter }}개</span>
               <span
                 v-if="effectiveBannerMode === 'mixed'"
                 class="chain-banner-tag"
@@ -714,6 +739,15 @@ function buildScheduleText(): string {
 .chain-step {
   font-size: 10px;
   opacity: 0.8;
+}
+
+.chain-owned-after {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
 }
 
 .chain-banner-tag {

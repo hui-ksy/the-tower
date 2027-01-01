@@ -37,6 +37,7 @@ const props = defineProps<{
   selectedModules: Set<string>
   modules?: ModuleItem[]
   ownedModules?: SavedModuleItem[]
+  plannedGains?: Record<number, number>
 }>()
 
 const emit = defineEmits<{
@@ -92,12 +93,21 @@ function getOwnedSummary(infoIndex: number): OwnedModuleSummary {
   return ownedByInfoIndex.value.get(infoIndex) ?? EMPTY_OWNED_SUMMARY
 }
 
+function getPlannedGain(infoIndex: number): number {
+  return props.plannedGains?.[infoIndex] ?? 0
+}
+
 function getOwnedBadgeClass(infoIndex: number): string {
+  if (getPlannedGain(infoIndex) > 0) return 'owned-gained'
   const info = getOwnedSummary(infoIndex)
   if (info.copies <= 0) return 'owned-zero'
   if (info.maxRarity >= 10) return 'owned-ancestral'
   return 'owned-has'
 }
+
+const hoveredGain = computed(() =>
+  hoveredMod.value ? getPlannedGain(hoveredMod.value.infoIndex) : 0,
+)
 
 const hoveredOwned = computed(() =>
   hoveredMod.value ? getOwnedSummary(hoveredMod.value.infoIndex) : EMPTY_OWNED_SUMMARY,
@@ -220,8 +230,21 @@ onUnmounted(() => {
             </svg>
           </span>
           <span class="mod-name">{{ mod.name }}</span>
-          <span class="owned-count mono" :class="getOwnedBadgeClass(mod.infoIndex)">
-            {{ getOwnedSummary(mod.infoIndex).copies }}개
+          <span
+            class="owned-count mono"
+            :class="getOwnedBadgeClass(mod.infoIndex)"
+            :title="
+              getPlannedGain(mod.infoIndex) > 0
+                ? `현재 ${getOwnedSummary(mod.infoIndex).copies}개 + 이번 전략 ${getPlannedGain(mod.infoIndex)}개 = 총 ${getOwnedSummary(mod.infoIndex).copies + getPlannedGain(mod.infoIndex)}개`
+                : undefined
+            "
+          >
+            <template v-if="getPlannedGain(mod.infoIndex) > 0">
+              {{ getOwnedSummary(mod.infoIndex).copies }}→{{
+                getOwnedSummary(mod.infoIndex).copies + getPlannedGain(mod.infoIndex)
+              }}개
+            </template>
+            <template v-else>{{ getOwnedSummary(mod.infoIndex).copies }}개</template>
           </span>
         </button>
       </div>
@@ -243,7 +266,12 @@ onUnmounted(() => {
             </div>
           </div>
           <span class="tooltip-owned-badge mono" :class="getOwnedBadgeClass(hoveredMod.infoIndex)">
-            {{ hoveredOwned.copies > 0 ? `보유 ${hoveredOwned.copies}개` : '미보유' }}
+            <template v-if="hoveredGain > 0">
+              보유 {{ hoveredOwned.copies }}개 (+{{ hoveredGain }} → {{ hoveredOwned.copies + hoveredGain }}개)
+            </template>
+            <template v-else>
+              {{ hoveredOwned.copies > 0 ? `보유 ${hoveredOwned.copies}개` : '미보유' }}
+            </template>
           </span>
         </div>
 
@@ -472,6 +500,13 @@ onUnmounted(() => {
   color: #6ee7b7;
   background: rgba(16, 185, 129, 0.16);
   border-color: rgba(52, 211, 153, 0.36);
+}
+
+.owned-gained {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(251, 191, 36, 0.5);
+  font-weight: 700;
 }
 
 .mod-btn.checked .owned-zero {

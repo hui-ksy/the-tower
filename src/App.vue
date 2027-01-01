@@ -205,6 +205,19 @@ const optResult = computed(() => {
   )
 })
 
+const optPlannedGains = computed<Record<number, number>>(() => {
+  const counts: Record<number, number> = {}
+  const res = optResult.value
+  if (!res) return counts
+  for (const s of res.steps) {
+    if (s.result.rarity === 'epic' && s.result.module) {
+      const idx = s.result.module.infoIndex
+      counts[idx] = (counts[idx] ?? 0) + 1
+    }
+  }
+  return counts
+})
+
 function toggleModule(id: string) {
   const next = new Set(selectedModules.value)
   if (next.has(id)) next.delete(id)
@@ -691,6 +704,7 @@ onUnmounted(() => {
             :selected-modules="selectedModules"
             :modules="allEpicModules"
             :owned-modules="saveInfo?.reroll?.modules ?? []"
+            :planned-gains="optPlannedGains"
             @toggle="toggleModule"
             @select-all="selectAllModules"
             @select-none="selectNoModules"
@@ -703,6 +717,7 @@ onUnmounted(() => {
           v-model:banner-mode="optBannerMode"
           :result="optResult"
           :selected-modules="selectedModules"
+          :owned-modules="saveInfo?.reroll?.modules ?? []"
           :save-gems="saveInfo?.gems ?? null"
           :has-pickup-banner="hasPickupBanner"
           :banner-label="activeBannerLabel"
