@@ -1,7 +1,7 @@
 import overviewTablesJson from '@/data/overviewTables.json'
 import relicTablesJson from '@/data/relicTables.json'
 import uwTablesJson from '@/data/uwTables.json'
-import { SLOTS } from '@/data/modules'
+import { MODULE_BY_INDEX, SLOTS } from '@/data/modules'
 import {
   decodeModuleEffectByInfoIndex,
   getModuleDisplayName,
@@ -325,7 +325,11 @@ function buildStatsBlock(saveInfo: ParsedSaveInfo): SectionBlock {
   const tierCols = 4
   const tierGridRows = Math.ceil(tierRows.length / tierCols)
   const tierH = tierRows.length > 0 ? 28 + tierGridRows * 24 + 8 : 0
-  const h = 42 + 64 + 10 + 54 + 12 + tierH + 10
+  const globalPresets = ov.globalPresets ?? []
+  const gpCols = Math.min(5, Math.max(1, globalPresets.length))
+  const gpRows = globalPresets.length > 0 ? Math.ceil(globalPresets.length / gpCols) : 0
+  const gpH = globalPresets.length > 0 ? 26 + gpRows * 46 + 6 : 0
+  const h = 42 + 64 + 10 + 54 + 12 + tierH + gpH + 10
 
   return {
     height: h,
@@ -402,6 +406,50 @@ function buildStatsBlock(saveInfo: ParsedSaveInfo): SectionBlock {
           ctx.textAlign = 'right'
           ctx.fillText(`${t.rounds}판`, tx + tw - 7, rowY + 14)
           ctx.textAlign = 'left'
+        })
+      }
+
+      // Global Presets (v29)
+      if (globalPresets.length > 0) {
+        const gy = y + 174 + tierH + 4
+        ctx.font = `600 11.5px ${FONT_SANS}`
+        ctx.fillStyle = '#a5b4fc'
+        ctx.fillText('글로벌 통합 프리셋', PAD + 16, gy + 14)
+
+        const gw = (INNER_W - 32 - gap * (gpCols - 1)) / gpCols
+        globalPresets.forEach((gp, idx) => {
+          const r = Math.floor(idx / gpCols)
+          const c = idx % gpCols
+          const gx = PAD + 16 + c * (gw + gap)
+          const rowY = gy + 22 + r * 46
+          drawRoundRect(
+            ctx,
+            gx,
+            rowY,
+            gw,
+            40,
+            7,
+            '#070b14',
+            gp.isCurrent ? 'rgba(52,211,153,0.48)' : 'rgba(148,163,184,0.14)',
+          )
+          ctx.font = `700 11px ${FONT_SANS}`
+          ctx.fillStyle = gp.isCurrent ? '#6ee7b7' : '#e2e8f0'
+          ctx.fillText(
+            fitText(ctx, `${gp.index + 1}. ${gp.name}${gp.isCurrent ? ' (현재)' : ''}`, gw - 14),
+            gx + 8,
+            rowY + 15,
+          )
+          ctx.font = `500 9.5px ${FONT_MONO}`
+          ctx.fillStyle = '#94a3b8'
+          const parts = [
+            `작${gp.workshopIdx + 1}`,
+            `카${gp.cardsIdx + 1}`,
+            `봇${gp.botsIdx + 1}`,
+            `모${gp.modulesIdx + 1}`,
+            `가${gp.guardiansIdx + 1}`,
+          ]
+          if (gp.perksIdx !== null && gp.perksIdx >= 0) parts.push(`특${gp.perksIdx + 1}`)
+          ctx.fillText(fitText(ctx, parts.join(' · '), gw - 14), gx + 8, rowY + 32)
         })
       }
     },
@@ -554,7 +602,9 @@ function buildWorkshopBlock(saveInfo: ParsedSaveInfo): SectionBlock {
   const maxRows = Math.max(...groups.map((g) => g.baseMeta.length + g.enhMeta.length + 1))
   const rowH = 19
   const colBoxH = 34 + maxRows * rowH + 10
-  const h = 44 + colBoxH + 14
+  const wsPresets = saveInfo.analytics.overview.workshopPresets ?? []
+  const wsPresetH = wsPresets.length > 0 ? 28 + 46 + 6 : 0
+  const h = 44 + colBoxH + wsPresetH + 14
 
   return {
     height: h,
@@ -613,6 +663,48 @@ function buildWorkshopBlock(saveInfo: ParsedSaveInfo): SectionBlock {
           ry += rowH
         })
       })
+
+      if (wsPresets.length > 0) {
+        const wy = y + 42 + colBoxH + 10
+        ctx.font = `700 11.5px ${FONT_SANS}`
+        ctx.fillStyle = '#a5b4fc'
+        ctx.fillText('작업장 프리셋', PAD + 16, wy + 12)
+
+        const pGap = 8
+        const pw = (INNER_W - 32 - pGap * (wsPresets.length - 1)) / wsPresets.length
+        wsPresets.forEach((wp, idx) => {
+          const px = PAD + 16 + idx * (pw + pGap)
+          const py = wy + 20
+          drawRoundRect(
+            ctx,
+            px,
+            py,
+            pw,
+            42,
+            8,
+            '#070b14',
+            wp.isCurrent ? 'rgba(52,211,153,0.48)' : 'rgba(148,163,184,0.14)',
+          )
+          ctx.font = `700 11px ${FONT_SANS}`
+          ctx.fillStyle = wp.isCurrent ? '#6ee7b7' : '#e2e8f0'
+          ctx.fillText(
+            fitText(ctx, `${wp.index + 1}. ${wp.name}${wp.isCurrent ? ' (현재)' : ''}`, pw - 16),
+            px + 8,
+            py + 16,
+          )
+          ctx.font = `500 10px ${FONT_MONO}`
+          ctx.fillStyle = '#94a3b8'
+          ctx.fillText(
+            fitText(
+              ctx,
+              `작업장 ${formatCompactNumber(wp.workshopCoinsSpent)} · 강화 ${formatCompactNumber(wp.enhCoinsSpent)}`,
+              pw - 16,
+            ),
+            px + 8,
+            py + 33,
+          )
+        })
+      }
     },
   }
 }
@@ -636,11 +728,34 @@ function buildCardsBlock(saveInfo: ParsedSaveInfo): SectionBlock {
   const ownedCount = cards.filter((c) => c.owned).length
   const maxCount = cards.filter((c) => c.lv >= 7).length
   const masteryCount = cards.filter((c) => c.masteryOn).length
+  const cardById = new Map(cards.map((c) => [c.id, c]))
 
   const cols = 5
   const rowH = 24
   const rows = Math.ceil(cards.length / cols)
-  const h = 46 + rows * rowH + 14
+  const cardsGridH = rows * rowH
+
+  const presets = ov.cardPresets ?? []
+  const presetCols = 7
+  const presetPillH = 21
+  const presetRowGap = 4
+  const presetLayouts = presets.map((p) => {
+    const equipped = p.cardIds
+      .map((id) => cardById.get(id))
+      .filter((c): c is (typeof cards)[number] => Boolean(c))
+    const pRows = Math.max(1, Math.ceil(equipped.length / presetCols))
+    const boxH = 28 + pRows * (presetPillH + presetRowGap) + 6
+    return { preset: p, equipped, pRows, boxH }
+  })
+  const presetGap = 8
+  const presetsSectionH =
+    presetLayouts.length > 0
+      ? 26 +
+        presetLayouts.reduce((s, pl) => s + pl.boxH, 0) +
+        presetGap * (presetLayouts.length - 1)
+      : 0
+
+  const h = 46 + cardsGridH + presetsSectionH + 14
 
   return {
     height: h,
@@ -650,7 +765,7 @@ function buildCardsBlock(saveInfo: ParsedSaveInfo): SectionBlock {
         ctx,
         y,
         `카드 & 마스터리 (보유 ${ownedCount}/${cards.length} · MAX ${maxCount} · 마스터리 ${masteryCount})`,
-        `해금 슬롯 ${ov.cardSlotsUnlocked}칸`,
+        `해금 슬롯 ${ov.cardSlotsUnlocked}칸${presets.length ? ` · 프리셋 ${presets.length}개` : ''}`,
         '#c7d2fe',
       )
 
@@ -693,6 +808,89 @@ function buildCardsBlock(saveInfo: ParsedSaveInfo): SectionBlock {
         }
         ctx.textAlign = 'left'
       })
+
+      if (presetLayouts.length > 0) {
+        let py = y + 42 + cardsGridH + 8
+        ctx.strokeStyle = 'rgba(148,163,184,0.14)'
+        ctx.beginPath()
+        ctx.moveTo(PAD + 16, py)
+        ctx.lineTo(PAD + INNER_W - 16, py)
+        ctx.stroke()
+
+        py += 16
+        ctx.font = `700 11.5px ${FONT_SANS}`
+        ctx.fillStyle = '#a5b4fc'
+        ctx.fillText('카드 프리셋 장착 현황', PAD + 16, py)
+        py += 8
+
+        const boxW = INNER_W - 32
+        const pillGap = 5
+        const pillW = (boxW - 20 - pillGap * (presetCols - 1)) / presetCols
+
+        presetLayouts.forEach(({ preset, equipped, boxH }) => {
+          drawRoundRect(
+            ctx,
+            PAD + 16,
+            py,
+            boxW,
+            boxH,
+            9,
+            '#070b14',
+            preset.isCurrent ? 'rgba(52,211,153,0.48)' : 'rgba(148,163,184,0.15)',
+          )
+
+          ctx.font = `700 11.5px ${FONT_SANS}`
+          ctx.fillStyle = preset.isCurrent ? '#6ee7b7' : '#e2e8f0'
+          const title = `${preset.index + 1}. ${preset.name}${preset.isCurrent ? ' (현재 적용)' : ''}`
+          ctx.fillText(fitText(ctx, title, boxW - 140), PAD + 26, py + 18)
+
+          ctx.font = `600 10.5px ${FONT_MONO}`
+          ctx.fillStyle = '#94a3b8'
+          ctx.textAlign = 'right'
+          ctx.fillText(
+            `장착 ${equipped.length} / ${ov.cardSlotsUnlocked}칸`,
+            PAD + 16 + boxW - 10,
+            py + 18,
+          )
+          ctx.textAlign = 'left'
+
+          if (equipped.length === 0) {
+            ctx.font = `500 10.5px ${FONT_SANS}`
+            ctx.fillStyle = '#64748b'
+            ctx.fillText('장착된 카드 없음', PAD + 26, py + 38)
+          } else {
+            equipped.forEach((c, idx) => {
+              const r = Math.floor(idx / presetCols)
+              const col = idx % presetCols
+              const px = PAD + 26 + col * (pillW + pillGap)
+              const cy = py + 26 + r * (presetPillH + presetRowGap)
+
+              drawRoundRect(
+                ctx,
+                px,
+                cy,
+                pillW,
+                presetPillH,
+                5,
+                c.masteryOn ? 'rgba(88,28,135,0.22)' : 'rgba(15,23,42,0.9)',
+                c.masteryOn ? 'rgba(192,132,252,0.42)' : 'rgba(148,163,184,0.16)',
+              )
+
+              ctx.font = `600 10px ${FONT_SANS}`
+              ctx.fillStyle = CARD_RARITY_COLORS[c.rarity] ?? '#e2e8f0'
+              ctx.fillText(fitText(ctx, c.name, pillW - 38), px + 6, cy + 14)
+
+              ctx.font = `700 9.5px ${FONT_MONO}`
+              ctx.textAlign = 'right'
+              ctx.fillStyle = c.masteryOn ? '#e9d5ff' : c.lv >= 7 ? '#fde68a' : '#7dd3fc'
+              ctx.fillText(c.masteryOn ? `M${c.masteryLv}` : `★${c.lv}`, px + pillW - 6, cy + 14)
+              ctx.textAlign = 'left'
+            })
+          }
+
+          py += boxH + presetGap
+        })
+      }
     },
   }
 }
@@ -735,7 +933,14 @@ function buildModulesBlock(saveInfo: ParsedSaveInfo): SectionBlock {
   )
   const hasAnyAssist = bySlot.some((s) => s.assist)
   const rowH = hasAnyAssist ? 52 + maxLines * 17 + 16 + 38 + maxLines * 17 : 52 + maxLines * 17 + 16
-  const h = 48 + rowH + 14
+
+  const modByGuid = new Map(mods.map((m) => [m.guid, m]))
+  const modPresets = saveInfo.analytics.overview.modulePresets ?? []
+  const mpRowH = 42
+  const mpGap = 6
+  const modPresetsH =
+    modPresets.length > 0 ? 28 + modPresets.length * mpRowH + (modPresets.length - 1) * mpGap : 0
+  const h = 48 + rowH + modPresetsH + 14
 
   return {
     height: h,
@@ -828,6 +1033,71 @@ function buildModulesBlock(saveInfo: ParsedSaveInfo): SectionBlock {
           }
         }
       })
+
+      if (modPresets.length > 0) {
+        let my = y + 42 + rowH + 10
+        ctx.font = `700 11.5px ${FONT_SANS}`
+        ctx.fillStyle = '#a5b4fc'
+        ctx.fillText('모듈 프리셋 장착 현황', PAD + 16, my + 12)
+        my += 20
+
+        const boxW = INNER_W - 32
+        const labelW = 148
+        const slotGap = 8
+        const slotW = (boxW - labelW - 20 - slotGap * 3) / 4
+
+        modPresets.forEach((mp) => {
+          drawRoundRect(
+            ctx,
+            PAD + 16,
+            my,
+            boxW,
+            mpRowH,
+            8,
+            '#070b14',
+            mp.isCurrent ? 'rgba(52,211,153,0.48)' : 'rgba(148,163,184,0.14)',
+          )
+
+          ctx.font = `700 11px ${FONT_SANS}`
+          ctx.fillStyle = mp.isCurrent ? '#6ee7b7' : '#e2e8f0'
+          ctx.fillText(
+            fitText(ctx, `${mp.index + 1}. ${mp.name}${mp.isCurrent ? ' (현재)' : ''}`, labelW - 10),
+            PAD + 26,
+            my + 25,
+          )
+
+          SLOTS.forEach((slot, sIdx) => {
+            const sx = PAD + 26 + labelW + sIdx * (slotW + slotGap)
+            const pGuid = mp.primaryGuids[sIdx] ?? ''
+            const aGuid = mp.assistGuids[sIdx] ?? ''
+            const pMod = pGuid ? modByGuid.get(pGuid) : undefined
+            const aMod = aGuid ? modByGuid.get(aGuid) : undefined
+
+            ctx.fillStyle = SLOT_COLORS[slot.id]
+            ctx.beginPath()
+            ctx.arc(sx + 4, my + 14, 3, 0, Math.PI * 2)
+            ctx.fill()
+
+            ctx.font = `600 10.5px ${FONT_SANS}`
+            ctx.fillStyle = pMod ? '#f8fafc' : '#475569'
+            ctx.fillText(
+              fitText(ctx, pMod ? pMod.name : `${slot.name} 미장착`, slotW - 14),
+              sx + 12,
+              my + 18,
+            )
+
+            ctx.font = `500 9.5px ${FONT_SANS}`
+            ctx.fillStyle = aMod ? '#c4b5fd' : '#475569'
+            ctx.fillText(
+              fitText(ctx, aMod ? `어시: ${aMod.name}` : '어시: -', slotW - 14),
+              sx + 12,
+              my + 34,
+            )
+          })
+
+          my += mpRowH + mpGap
+        })
+      }
     },
   }
 }
@@ -913,7 +1183,9 @@ function buildGuardianBlock(saveInfo: ParsedSaveInfo): SectionBlock {
     ],
   }))
   const unlockedCount = chips.filter((c) => c.unlocked).length
-  const h = 114
+  const gPresets = ov.guardianPresets ?? []
+  const gPresetH = gPresets.length > 0 ? 26 + 44 + 6 : 0
+  const h = 114 + gPresetH
 
   return {
     height: h,
@@ -971,6 +1243,45 @@ function buildGuardianBlock(saveInfo: ParsedSaveInfo): SectionBlock {
           )
         }
       })
+
+      if (gPresets.length > 0) {
+        const gy = y + 108
+        ctx.font = `700 11.5px ${FONT_SANS}`
+        ctx.fillStyle = '#a5b4fc'
+        ctx.fillText('가디언 프리셋', PAD + 16, gy + 12)
+
+        const pGap = 8
+        const pw = (INNER_W - 32 - pGap * (gPresets.length - 1)) / gPresets.length
+        const chipNameById = new Map<number, string>(GUARDIAN_CHIPS.map((c) => [c.id, c.name]))
+        gPresets.forEach((gp, idx) => {
+          const px = PAD + 16 + idx * (pw + pGap)
+          const py = gy + 20
+          drawRoundRect(
+            ctx,
+            px,
+            py,
+            pw,
+            40,
+            8,
+            '#070b14',
+            gp.isCurrent ? 'rgba(52,211,153,0.48)' : 'rgba(148,163,184,0.14)',
+          )
+          ctx.font = `700 11px ${FONT_SANS}`
+          ctx.fillStyle = gp.isCurrent ? '#6ee7b7' : '#e2e8f0'
+          ctx.fillText(
+            fitText(ctx, `${gp.index + 1}. ${gp.name}${gp.isCurrent ? ' (현재)' : ''}`, pw - 16),
+            px + 8,
+            py + 15,
+          )
+          ctx.font = `500 10px ${FONT_SANS}`
+          const chipTxt =
+            gp.chips.length > 0
+              ? gp.chips.map((id) => chipNameById.get(id) ?? `#${id}`).join(' · ')
+              : '장착 칩 없음'
+          ctx.fillStyle = gp.chips.length > 0 ? '#cbd5e1' : '#64748b'
+          ctx.fillText(fitText(ctx, chipTxt, pw - 16), px + 8, py + 32)
+        })
+      }
     },
   }
 }
@@ -978,7 +1289,9 @@ function buildGuardianBlock(saveInfo: ParsedSaveInfo): SectionBlock {
 // 8. Bots (5 Bots)
 function buildBotsBlock(saveInfo: ParsedSaveInfo): SectionBlock {
   const bots = computeBotRows(saveInfo, createInitialBotAdjustments(saveInfo))
-  const h = 122
+  const botPresets = saveInfo.analytics.overview.botPresets ?? []
+  const bpH = botPresets.length > 1 ? 26 + 46 + 6 : 0
+  const h = 122 + bpH
 
   return {
     height: h,
@@ -1032,6 +1345,51 @@ function buildBotsBlock(saveInfo: ParsedSaveInfo): SectionBlock {
           ctx.fillText(fitText(ctx, labTxt, colW - 22), cx + 12, cy + 59)
         }
       })
+
+      if (botPresets.length > 1) {
+        const by = y + 116
+        ctx.font = `700 11.5px ${FONT_SANS}`
+        ctx.fillStyle = '#a5b4fc'
+        ctx.fillText('봇 프리셋', PAD + 16, by + 12)
+
+        const pGap = 8
+        const pw = (INNER_W - 32 - pGap * (botPresets.length - 1)) / botPresets.length
+        botPresets.forEach((bp, idx) => {
+          const px = PAD + 16 + idx * (pw + pGap)
+          const py = by + 20
+          drawRoundRect(
+            ctx,
+            px,
+            py,
+            pw,
+            42,
+            8,
+            '#070b14',
+            bp.isCurrent ? 'rgba(52,211,153,0.48)' : 'rgba(148,163,184,0.14)',
+          )
+          ctx.font = `700 11px ${FONT_SANS}`
+          ctx.fillStyle = bp.isCurrent ? '#6ee7b7' : bp.unlocked ? '#e2e8f0' : '#64748b'
+          ctx.fillText(
+            fitText(ctx, `${bp.index + 1}. ${bp.name}${bp.isCurrent ? ' (현재)' : ''}`, pw - 16),
+            px + 8,
+            py + 16,
+          )
+          const activeNames = bp.bots
+            .filter((b) => b.unlocked)
+            .map((b) => {
+              const short = b.name.replace(' 봇', '')
+              const lvSum = b.levels.reduce((s, v) => s + Math.max(0, v), 0)
+              return lvSum > 0 ? `${short}(${b.levels.slice(0, 4).join('/')})` : short
+            })
+          ctx.font = `500 9.5px ${FONT_MONO}`
+          ctx.fillStyle = bp.unlocked ? '#cbd5e1' : '#475569'
+          ctx.fillText(
+            fitText(ctx, activeNames.length > 0 ? activeNames.join(' · ') : '잠금 / 미설정', pw - 16),
+            px + 8,
+            py + 33,
+          )
+        })
+      }
     },
   }
 }
@@ -1123,7 +1481,12 @@ function buildPerkRelicBlock(saveInfo: ParsedSaveInfo): SectionBlock {
   const contentRows = Math.max(leftRows, autoRows)
   const lineH = 18
   const boxH = 34 + contentRows * lineH + 10
-  const h = 44 + boxH + 14
+  const perkPresets = ov.perkPresets ?? []
+  const ppRowH = 44
+  const ppGap = 6
+  const perkPresetsH =
+    perkPresets.length > 0 ? 28 + perkPresets.length * ppRowH + (perkPresets.length - 1) * ppGap : 0
+  const h = 44 + boxH + perkPresetsH + 14
 
   return {
     height: h,
@@ -1199,6 +1562,60 @@ function buildPerkRelicBlock(saveInfo: ParsedSaveInfo): SectionBlock {
           const ay = y + 78 + row * lineH
           ctx.fillStyle = it.color
           ctx.fillText(fitText(ctx, it.text, subColW - 4), ax, ay)
+        })
+      }
+
+      if (perkPresets.length > 0) {
+        let py = y + 40 + boxH + 10
+        ctx.font = `700 11.5px ${FONT_SANS}`
+        ctx.fillStyle = '#fde68a'
+        ctx.fillText('특전 프리셋', PAD + 16, py + 12)
+        py += 20
+
+        const boxW = INNER_W - 32
+        perkPresets.forEach((pp) => {
+          drawRoundRect(
+            ctx,
+            PAD + 16,
+            py,
+            boxW,
+            ppRowH,
+            8,
+            '#070b14',
+            pp.isCurrent ? 'rgba(52,211,153,0.48)' : 'rgba(148,163,184,0.14)',
+          )
+          ctx.font = `700 11px ${FONT_SANS}`
+          ctx.fillStyle = pp.isCurrent ? '#6ee7b7' : '#e2e8f0'
+          const title = `${pp.index + 1}. ${pp.name}${pp.isCurrent ? ' (현재)' : ''}`
+          ctx.fillText(fitText(ctx, title, 180), PAD + 26, py + 17)
+
+          const firstTxt =
+            pp.firstSlots.length > 0
+              ? pp.firstSlots.map((id) => perkInfo(id).text).join(', ')
+              : '미설정'
+          const banTxt =
+            pp.banIds.length > 0
+              ? pp.banIds.map((id) => perkInfo(id).text).join(', ')
+              : '없음'
+          const autoTxt =
+            pp.autoIds.length > 0
+              ? pp.autoIds
+                  .slice(0, autoPickLabLv > 0 ? autoPickLabLv : pp.autoIds.length)
+                  .map((id, i) => `${i + 1}.${perkInfo(id).text}`)
+                  .join(' · ')
+              : '미설정'
+
+          ctx.font = `500 10px ${FONT_SANS}`
+          ctx.fillStyle = '#34d399'
+          ctx.fillText(fitText(ctx, `첫특전: ${firstTxt}`, 460), PAD + 210, py + 17)
+
+          ctx.fillStyle = '#fb7185'
+          ctx.fillText(fitText(ctx, `금지(${pp.banIds.length}): ${banTxt}`, boxW - 690), PAD + 680, py + 17)
+
+          ctx.fillStyle = '#7dd3fc'
+          ctx.fillText(fitText(ctx, `자동순서: ${autoTxt}`, boxW - 22), PAD + 26, py + 35)
+
+          py += ppRowH + ppGap
         })
       }
     },
@@ -1854,5 +2271,928 @@ export async function copySummaryPngToClipboard(canvas: HTMLCanvasElement): Prom
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
   if (!blob) return false
   await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+  return true
+}
+
+export function buildAllInOneSummaryMarkdown(
+  saveInfo: ParsedSaveInfo,
+  selectedSections: Set<SummarySectionKey>,
+): string {
+  const ov = saveInfo.analytics.overview
+  const prog = saveInfo.progress
+  const now = new Date()
+  const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+
+  const lines: string[] = [
+    `# TowerLab by Hui · 전체 모아보기`,
+    `> 파일: \`${saveInfo.fileName}\` · 버전: \`v${saveInfo.versionNumber ?? '?'}\` · 생성: \`${stamp}\``,
+    '',
+  ]
+
+  // 1. Stats & Currencies
+  if (selectedSections.has('stats')) {
+    const c = ov.currencies
+    const l = ov.lifetime
+    lines.push(`## 1. 통계 & 재화`)
+    lines.push(
+      `- 보유 유물: **${ov.relicsOwnedCount}/${ov.relicsTotalCount || '?'}** · 에픽천장: **${saveInfo.pity ?? '-'}/150** · 레어천장: **${saveInfo.rarePity ?? '-'}/10** · 리롤 할인: **${saveInfo.reroll.rerollDiscount}%** · 포맷: **${saveInfo.reroll.isV30 ? 'v30+' : 'v29 이하'}**`,
+    )
+    if (saveInfo.fiveStarIndexes.length > 0) {
+      lines.push(
+        `- **선조 5성 완료 모듈 (${saveInfo.fiveStarIndexes.length}종)**: ${saveInfo.fiveStarIndexes.map((idx) => getModuleDisplayName(idx)).join(', ')}`,
+      )
+    }
+    const labSpeeds = prog.labSpeedUpSpeed.filter((v) => v > 0)
+    if (labSpeeds.length > 0) {
+      lines.push(`- **연구소 가속 배율**: ${labSpeeds.map((v, i) => `슬롯${i + 1} ×${v}`).join(' · ')}`)
+    }
+    lines.push('')
+    lines.push(`| 재화 | 현재 | 누적 |`)
+    lines.push(`| --- | ---: | ---: |`)
+    const curRows: Array<[string, string, string]> = [
+      ['코인', formatCompactNumber(c.coinsCur), formatCompactNumber(c.coinsTotal)],
+      ['보석', c.gemsCur.toLocaleString(), formatCompactNumber(c.gemsTotal)],
+      ['스톤', c.stonesCur.toLocaleString(), formatCompactNumber(c.stonesTotal)],
+      ['셀', formatCompactNumber(c.cellsCur), formatCompactNumber(c.cellsTotal)],
+      ['리롤 파편', formatCompactNumber(c.rerollCur), formatCompactNumber(c.rerollTotal)],
+      ['열쇠', c.keysCur.toLocaleString(), c.keysTotal.toLocaleString()],
+      ['메달', c.medalsCur.toLocaleString(), c.medalsTotal.toLocaleString()],
+      ['토큰', c.tokensCur.toLocaleString(), c.tokensTotal.toLocaleString()],
+      ['비트', c.bitsCur.toLocaleString(), c.bitsTotal.toLocaleString()],
+    ]
+    for (const [k, cur, tot] of curRows) lines.push(`| ${k} | ${cur} | ${tot} |`)
+    lines.push('')
+    lines.push(
+      `- **누적 기록**: 시작일 \`${ov.gameStartedDateIso ? ov.gameStartedDateIso.slice(0, 10) : '-'}\` · 누적 웨이브 \`${formatCompactNumber(l.totalWavesCompleted)}\` · 처치 \`${formatCompactNumber(l.totalEnemiesDestroyed)}\` · 스킵 \`${formatCompactNumber(l.totalWavesSkipped)}\` · 연구 완료 \`${l.researchesComplete.toLocaleString()}\` · 무료 업글 \`${formatCompactNumber(l.totalFreeUpgrades)}\` · 작업장 투자 \`${formatCompactNumber(l.totalCoinsSpentWorkshop)}\` · 연구 투자 \`${formatCompactNumber(l.totalCoinsSpentResearch)}\``,
+    )
+
+    const tierRows = saveInfo.analytics.highestWaveByTier
+      .map((wave, idx) => ({
+        tier: idx + 1,
+        wave,
+        coins: ov.highestCoinsByTier[idx] ?? 0,
+        cells: ov.highestCellsByTier[idx] ?? 0,
+        rounds: ov.roundsByTier[idx] ?? 0,
+      }))
+      .filter((t) => t.wave > 0 || t.rounds > 0)
+    if (tierRows.length > 0) {
+      const dw = ov.dissonanceWaves
+      const fWave = (w: number) => (w > 0 ? Math.pow(Math.min(5000, w) / 5000, 1.75) : 0)
+      const echoLvs = {
+        damage: Math.max(0, Math.floor(Number(prog.researchLevels[239] ?? 0))),
+        health: Math.max(0, Math.floor(Number(prog.researchLevels[240] ?? 0))),
+        coin: Math.max(0, Math.floor(Number(prog.researchLevels[238] ?? 0))),
+        ult: Math.max(0, Math.floor(Number(prog.researchLevels[241] ?? 0))),
+      }
+      const totalF = {
+        damage: dw.damage.slice(0, 25).reduce((s, w) => s + fWave(w), 0),
+        health: dw.health.slice(0, 25).reduce((s, w) => s + fWave(w), 0),
+        coin: dw.coin.slice(0, 25).reduce((s, w) => s + fWave(w), 0),
+        ult: dw.ult.slice(0, 25).reduce((s, w) => s + fWave(w), 0),
+      }
+      const hasAnyDissonance =
+        totalF.damage > 0 || totalF.health > 0 || totalF.coin > 0 || totalF.ult > 0
+      const disCell = (key: 'damage' | 'health' | 'coin' | 'ult', tier: number): string => {
+        const w = Math.max(0, Math.floor(dw[key][tier] ?? 0))
+        const curF = fWave(w)
+        const othersF = Math.max(0, totalF[key] - curF)
+        const bonus = key === 'coin' ? 2 : 4
+        const echoRate = ((echoLvs[key] + 1) * 0.5) / 100
+        const mult = 1 + bonus * (othersF * echoRate + curF)
+        if (w <= 0) return mult > 1.0005 ? `0W (×${mult.toFixed(3)})` : '-'
+        return `${w.toLocaleString()}W (×${mult.toFixed(3)})`
+      }
+
+      lines.push('')
+      lines.push(`### 티어별 최고 기록${hasAnyDissonance ? ' & 불협화(Dissonance)' : ''}`)
+      if (hasAnyDissonance) {
+        lines.push(
+          `- **불협화 에코 연구**: 공격 Lv.${echoLvs.damage} · 방어 Lv.${echoLvs.health} · 유틸 Lv.${echoLvs.coin} · 궁무 Lv.${echoLvs.ult}`,
+        )
+        lines.push(
+          `| 티어 | 최고 웨이브 | 최고 코인 | 최고 셀 | 라운드 | 불협화 공격 | 불협화 방어 | 불협화 유틸 | 불협화 궁무 |`,
+        )
+        lines.push(`| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |`)
+        for (const t of tierRows) {
+          lines.push(
+            `| T${t.tier} | W${t.wave.toLocaleString()} | ${formatCompactNumber(t.coins)} | ${formatCompactNumber(t.cells)} | ${t.rounds}판 | ${disCell('damage', t.tier)} | ${disCell('health', t.tier)} | ${disCell('coin', t.tier)} | ${disCell('ult', t.tier)} |`,
+          )
+        }
+      } else {
+        lines.push(`| 티어 | 최고 웨이브 | 최고 코인 | 최고 셀 | 라운드 |`)
+        lines.push(`| --- | ---: | ---: | ---: | ---: |`)
+        for (const t of tierRows) {
+          lines.push(
+            `| T${t.tier} | W${t.wave.toLocaleString()} | ${formatCompactNumber(t.coins)} | ${formatCompactNumber(t.cells)} | ${t.rounds}판 |`,
+          )
+        }
+      }
+    }
+
+    if ((ov.globalPresets ?? []).length > 0) {
+      lines.push('')
+      lines.push(`### 글로벌 통합 프리셋`)
+      for (const gp of ov.globalPresets) {
+        const parts = [
+          `작업장 #${gp.workshopIdx + 1}`,
+          `카드 #${gp.cardsIdx + 1}`,
+          `봇 #${gp.botsIdx + 1}`,
+          `모듈 #${gp.modulesIdx + 1}`,
+          `가디언 #${gp.guardiansIdx + 1}`,
+        ]
+        if (gp.perksIdx !== null && gp.perksIdx >= 0) parts.push(`특전 #${gp.perksIdx + 1}`)
+        lines.push(`- **${gp.index + 1}. ${gp.name}**${gp.isCurrent ? ' *(현재)*' : ''}: ${parts.join(' · ')}`)
+      }
+    }
+    lines.push('')
+  }
+
+  // 2. Research (all unlocked including Lv.0)
+  if (selectedSections.has('research')) {
+    const levels = prog.researchLevels
+    const uwUnlocked = prog.uwUnlocked
+    const highestWaves = saveInfo.analytics.highestWaveByTier
+    const cardMasteryUnlocked = ov.cardMasteryUnlocked
+    const isItemUnlocked = (
+      it: OverviewTables['researchSections'][number]['items'][number],
+      lv: number,
+    ): boolean => {
+      if (lv > 0) return true
+      if (it.reqUw !== undefined && !uwUnlocked[it.reqUw]) return false
+      if (it.reqMasteryCardId !== undefined && !cardMasteryUnlocked[it.reqMasteryCardId]) return false
+      if (it.reqTier !== undefined) {
+        const maxW = highestWaves[it.reqTier - 1] ?? 0
+        if (maxW < (it.reqWave ?? 1)) return false
+      }
+      return true
+    }
+
+    lines.push(`## 2. 연구 (해금 전체)`)
+
+    // Active 5 Lab Slots + Daily Cell Balance
+    const labByAbsIdx = new Map<number, { name: string; max: number }>()
+    for (const sec of OVERVIEW_TABLES.researchSections) {
+      for (const it of sec.items) {
+        labByAbsIdx.set(it.absIdx, { name: it.ko || it.name, max: it.max })
+      }
+    }
+    const LAB_BOOST_CELLS_PER_HOUR: Record<number, number> = {
+      1: 0,
+      1.5: 15,
+      2: 100,
+      3: 840,
+      4: 3360,
+      5: 11900,
+      6: 60000,
+      7: 250000,
+      8: 1000000,
+    }
+    const activeLabs = ov.activeLabs ?? []
+    if (activeLabs.length > 0) {
+      lines.push(`### 현재 진행 중인 연구 (${activeLabs.length}슬롯)`)
+      lines.push(`| 슬롯 | 연구명 | 진행 레벨 | 배속 | 가속 남은시간 | 연구 남은시간 / 진행률 |`)
+      lines.push(`| --- | --- | --- | ---: | ---: | ---: |`)
+      let dailyCellCost = 0
+      const nowMs = Date.now()
+      for (const lab of activeLabs) {
+        const meta = labByAbsIdx.get(lab.absIdx)
+        const curLv = lab.absIdx >= 0 ? Math.max(0, Math.floor(Number(levels[lab.absIdx] ?? 0))) : 0
+        const name = meta?.name ?? (lab.absIdx >= 0 ? `연구 #${lab.absIdx}` : '대기 중')
+        const lvTxt = lab.absIdx >= 0 ? `Lv.${curLv} → ${curLv + 1}${meta?.max ? `/${meta.max}` : ''}` : '-'
+        const cph = LAB_BOOST_CELLS_PER_HOUR[lab.speed] ?? 0
+        dailyCellCost += cph * 24
+        const remLabSec = lab.completeDateMs > nowMs ? Math.round((lab.completeDateMs - nowMs) / 1000) : 0
+        const pctTxt = lab.percentComplete > 0 ? `${(lab.percentComplete <= 1 ? lab.percentComplete * 100 : lab.percentComplete).toFixed(1)}%` : ''
+        const remTxt = remLabSec > 0 ? `${formatDuration(remLabSec)}${pctTxt ? ` (${pctTxt})` : ''}` : pctTxt || '-'
+        lines.push(
+          `| 슬롯 ${lab.slot + 1} | **${name}** | ${lvTxt} | ×${lab.speed} | ${lab.speedUpRemSec > 0 ? formatDuration(lab.speedUpRemSec) : '-'} | ${remTxt} |`,
+        )
+      }
+      const recentRunsForCells = mergeBattleHistory(saveInfo.analytics.battleHistory)
+        .filter((r) => !r.isTournament && r.realTimeSec > 600 && r.cells > 0)
+        .slice(0, 10)
+      if (dailyCellCost > 0 || recentRunsForCells.length > 0) {
+        const avgCellsPerDay =
+          recentRunsForCells.length > 0
+            ? (recentRunsForCells.reduce((s, r) => s + r.cells / (r.realTimeSec / 3600), 0) /
+                recentRunsForCells.length) *
+              24
+            : 0
+        const net = avgCellsPerDay - dailyCellCost
+        const netTxt =
+          avgCellsPerDay > 0
+            ? ` · 일일 순수지 **${net >= 0 ? '+' : ''}${formatCompactNumber(net)}/일**`
+            : ''
+        lines.push(
+          `- **일일 셀 수지**: 가속 소모 \`${formatCompactNumber(dailyCellCost)}/일\`${avgCellsPerDay > 0 ? ` vs 최근 파밍 획득 \`${formatCompactNumber(avgCellsPerDay)}/일\`` : ''}${netTxt}`,
+        )
+      }
+      lines.push('')
+    }
+
+    for (const sec of OVERVIEW_TABLES.researchSections) {
+      const items = sec.items
+        .map((it) => {
+          const lv = Math.max(0, Math.floor(Number(levels[it.absIdx] ?? 0)))
+          const isMax = it.max > 0 && lv >= it.max
+          return { ...it, lv, isMax, unlocked: isItemUnlocked(it, lv) }
+        })
+        .filter((it) => it.unlocked)
+      if (items.length === 0) continue
+      const maxed = items.filter((it) => it.isMax).length
+      lines.push(`### ${sec.titleKo || sec.title} (${items.length}/${sec.items.length} 해금 · MAX ${maxed})`)
+      lines.push(
+        items
+          .map((it) =>
+            it.isMax ? `${it.ko || it.name} **MAX(${it.max})**` : `${it.ko || it.name} ${it.lv}/${it.max}`,
+          )
+          .join(' · '),
+      )
+      lines.push('')
+    }
+  }
+
+  // 3. Workshop & Enhancement
+  if (selectedSections.has('workshop')) {
+    lines.push(`## 3. 작업장 & 강화`)
+    const groups = [
+      {
+        title: '공격',
+        baseMeta: OVERVIEW_TABLES.workshop.attack,
+        baseLv: prog.workshopAttack,
+        enhMeta: OVERVIEW_TABLES.workshop.enhAttack,
+        enhLv: prog.enhAttack,
+      },
+      {
+        title: '방어',
+        baseMeta: OVERVIEW_TABLES.workshop.defense,
+        baseLv: prog.workshopDefense,
+        enhMeta: OVERVIEW_TABLES.workshop.enhDefense,
+        enhLv: prog.enhDefense,
+      },
+      {
+        title: '유틸리티',
+        baseMeta: OVERVIEW_TABLES.workshop.utility,
+        baseLv: prog.workshopUtility,
+        enhMeta: OVERVIEW_TABLES.workshop.enhUtility,
+        enhLv: prog.enhUtility,
+      },
+    ]
+    for (const g of groups) {
+      const baseTxt = g.baseMeta
+        .map((m, i) => {
+          const lv = Math.max(0, Math.floor(Number(g.baseLv[i] ?? 0)))
+          return lv >= m.max && m.max > 0 ? `${m.name} MAX` : `${m.name} ${lv}/${m.max}`
+        })
+        .join(' · ')
+      const enhTxt = g.enhMeta
+        .map((m, i) => {
+          const lv = Math.max(0, Math.floor(Number(g.enhLv[i] ?? 0)))
+          return `${m.name} Lv.${lv}/${m.max}`
+        })
+        .join(' · ')
+      lines.push(`- **${g.title} 작업장**: ${baseTxt}`)
+      lines.push(`- **${g.title} 강화**: ${enhTxt}`)
+    }
+    // Battle Sliders & Target Priority
+    const bs = ov.battleSliders
+    if (bs) {
+      const rangeOwned = Math.max(0, Math.floor(Number(prog.researchLevels[3] ?? 0)))
+      const swOwned = Math.max(0, Math.floor(Number(prog.researchLevels[17] ?? 0)))
+      const tpLabLv = Math.max(0, Math.floor(Number(prog.researchLevels[39] ?? 0)))
+      const TP_NAMES: Record<number, string> = {
+        0: '가장 가까움',
+        1: '기본',
+        2: '신속',
+        3: '탱킹',
+        4: '원거리',
+        5: '보스',
+        6: '스포트라이트',
+        7: '수호자',
+        8: '엘리트',
+        9: '함대',
+      }
+      const sliderParts: string[] = []
+      if (bs.rangeLevelSelected !== null) {
+        sliderParts.push(`타워 사거리 슬라이더 Lv.${bs.rangeLevelSelected} (보유 Lv.${rangeOwned})`)
+      }
+      if (bs.shockwaveSizeLevelSelected !== null) {
+        sliderParts.push(`충격파 크기 슬라이더 Lv.${bs.shockwaveSizeLevelSelected} (보유 Lv.${swOwned})`)
+      }
+      if (bs.swampRangeLevelSelected !== null) {
+        sliderParts.push(`유독성 늪 범위 Lv.${bs.swampRangeLevelSelected}`)
+      }
+      if (bs.workshopOrbDistanceM > 0) sliderParts.push(`추가 오브 거리 ${bs.workshopOrbDistanceM.toFixed(1)}m`)
+      if (bs.innerOrbDistanceM > 0) sliderParts.push(`내부 오브 거리 ${bs.innerOrbDistanceM.toFixed(1)}m`)
+      if (bs.damageAdjustmentLog !== null) {
+        const dmgTxt =
+          bs.damageAdjustmentLog >= 37
+            ? '제한 없음'
+            : `${(Math.pow(10, bs.damageAdjustmentLog - 37) * 100).toPrecision(3)}% (${bs.damageAdjustmentLog}/37)`
+        sliderParts.push(`대미지 상한 ${dmgTxt}`)
+      }
+      const tpListTxt =
+        tpLabLv >= 2 && bs.targetPriorityList.length > 0
+          ? bs.targetPriorityList.map((id) => TP_NAMES[id] ?? `#${id}`).join(' > ')
+          : tpLabLv >= 1
+            ? (TP_NAMES[bs.targetPriority] ?? `#${bs.targetPriority}`)
+            : '미해금'
+      lines.push('')
+      lines.push(`### 전투 슬라이더 & 대상 우선순위`)
+      if (sliderParts.length > 0) lines.push(`- **슬라이더**: ${sliderParts.join(' · ')}`)
+      lines.push(`- **대상 우선순위 (연구 Lv.${tpLabLv})**: ${tpListTxt}`)
+    }
+
+    if ((ov.workshopPresets ?? []).length > 0) {
+      lines.push('')
+      lines.push(`### 작업장 프리셋 (현재 프리셋 대비 차이 포함)`)
+      const curPreset = ov.workshopPresets.find((p) => p.isCurrent) ?? ov.workshopPresets[0]
+      const diffGroups = [
+        { meta: OVERVIEW_TABLES.workshop.attack, key: 'attack' as const },
+        { meta: OVERVIEW_TABLES.workshop.defense, key: 'defense' as const },
+        { meta: OVERVIEW_TABLES.workshop.utility, key: 'utility' as const },
+        { meta: OVERVIEW_TABLES.workshop.enhAttack, key: 'enhAttack' as const },
+        { meta: OVERVIEW_TABLES.workshop.enhDefense, key: 'enhDefense' as const },
+        { meta: OVERVIEW_TABLES.workshop.enhUtility, key: 'enhUtility' as const },
+      ]
+      for (const wp of ov.workshopPresets) {
+        lines.push(
+          `- **${wp.index + 1}. ${wp.name}**${wp.isCurrent ? ' *(현재)*' : ''}: 작업장 ${formatCompactNumber(wp.workshopCoinsSpent)} · 강화 ${formatCompactNumber(wp.enhCoinsSpent)}`,
+        )
+        if (!wp.isCurrent && curPreset && (wp.workshopCoinsSpent > 0 || wp.enhCoinsSpent > 0)) {
+          const diffs: string[] = []
+          for (const dg of diffGroups) {
+            const baseArr = curPreset[dg.key]
+            const targetArr = wp[dg.key]
+            dg.meta.forEach((m, i) => {
+              const bLv = Math.max(0, Math.floor(Number(baseArr[i] ?? 0)))
+              const tLv = Math.max(0, Math.floor(Number(targetArr[i] ?? 0)))
+              if (bLv !== tLv) {
+                diffs.push(`${m.name} ${bLv}→${tLv}`)
+              }
+            })
+          }
+          if (diffs.length > 0) {
+            lines.push(`  - 현재 프리셋 대비 차이 (${diffs.length}항목): ${diffs.join(' · ')}`)
+          }
+          const fmtCat = (
+            meta: Array<{ name: string; max: number }>,
+            arr: number[],
+            isEnh: boolean,
+          ) =>
+            meta
+              .map((m, i) => {
+                const lv = Math.max(0, Math.floor(Number(arr[i] ?? 0)))
+                if (isEnh) return lv > 0 ? `${m.name} Lv.${lv}/${m.max}` : null
+                return lv >= m.max && m.max > 0 ? `${m.name} MAX` : lv > 0 ? `${m.name} ${lv}/${m.max}` : null
+              })
+              .filter((x): x is string => Boolean(x))
+              .join(' · ')
+          const pGroups = [
+            { title: '공격 작업장', txt: fmtCat(OVERVIEW_TABLES.workshop.attack, wp.attack, false) },
+            { title: '공격 강화', txt: fmtCat(OVERVIEW_TABLES.workshop.enhAttack, wp.enhAttack, true) },
+            { title: '방어 작업장', txt: fmtCat(OVERVIEW_TABLES.workshop.defense, wp.defense, false) },
+            { title: '방어 강화', txt: fmtCat(OVERVIEW_TABLES.workshop.enhDefense, wp.enhDefense, true) },
+            { title: '유틸 작업장', txt: fmtCat(OVERVIEW_TABLES.workshop.utility, wp.utility, false) },
+            { title: '유틸 강화', txt: fmtCat(OVERVIEW_TABLES.workshop.enhUtility, wp.enhUtility, true) },
+          ]
+          for (const pg of pGroups) {
+            if (pg.txt) lines.push(`  - **${pg.title}**: ${pg.txt}`)
+          }
+        }
+      }
+    }
+    lines.push('')
+  }
+
+  // 4. Cards & Presets
+  if (selectedSections.has('cards')) {
+    const cards = OVERVIEW_TABLES.cards.map((c) => {
+      const owned = Boolean(ov.cardUnlocked[c.id])
+      const lv = owned ? Math.max(1, Math.min(7, Math.floor(Number(ov.cardLevel[c.id] ?? 1)))) : 0
+      const masteryOn = Boolean(ov.cardMasteryUnlocked[c.id])
+      const masteryLv =
+        masteryOn && c.masteryLabAbsIdx !== null
+          ? Math.max(0, Math.floor(Number(prog.researchLevels[c.masteryLabAbsIdx] ?? 0)))
+          : 0
+      return { ...c, owned, lv, masteryOn, masteryLv }
+    })
+    const cardById = new Map(cards.map((c) => [c.id, c]))
+    const ownedCount = cards.filter((c) => c.owned).length
+    const maxCount = cards.filter((c) => c.lv >= 7).length
+    const masteryCount = cards.filter((c) => c.masteryOn).length
+    lines.push(
+      `## 4. 카드 & 마스터리 (보유 ${ownedCount}/${cards.length} · MAX ${maxCount} · 마스터리 ${masteryCount} · 슬롯 ${ov.cardSlotsUnlocked}칸)`,
+    )
+    lines.push(
+      cards
+        .map((c) => {
+          if (!c.owned) return `${c.name}(미보유)`
+          return c.masteryOn ? `**${c.name}(★${c.lv}/M${c.masteryLv})**` : `${c.name}(★${c.lv})`
+        })
+        .join(' · '),
+    )
+    if ((ov.cardPresets ?? []).length > 0) {
+      lines.push('')
+      lines.push(`### 카드 프리셋`)
+      for (const p of ov.cardPresets) {
+        const equipped = p.cardIds
+          .map((id) => cardById.get(id))
+          .filter((c): c is (typeof cards)[number] => Boolean(c))
+        const listTxt =
+          equipped.length > 0
+            ? equipped
+                .map((c) => (c.masteryOn ? `${c.name}(M${c.masteryLv})` : `${c.name}(★${c.lv})`))
+                .join(', ')
+            : '장착 없음'
+        lines.push(
+          `- **${p.index + 1}. ${p.name}**${p.isCurrent ? ' *(현재)*' : ''} (${equipped.length}/${ov.cardSlotsUnlocked}칸): ${listTxt}`,
+        )
+      }
+    }
+    lines.push('')
+  }
+
+  // 5. Modules & Presets
+  if (selectedSections.has('modules')) {
+    const mods = saveInfo.reroll.modules
+    const modByGuid = new Map(mods.map((m) => [m.guid, m]))
+    const getSubTexts = (mod: SavedModuleItem | undefined): string[] => {
+      if (!mod) return []
+      const open = getModuleUnlockedSlotCount(mod.level)
+      const out: string[] = []
+      for (let i = 0; i < Math.min(mod.effects.length, open); i++) {
+        const raw = Number(mod.effects[i] || 0)
+        if (raw <= 0) continue
+        const dec = decodeModuleEffectByInfoIndex(mod.infoIndex, raw)
+        const lock = mod.effectLocked[i] ? '🔒' : ''
+        out.push(dec ? `${lock}[${dec.gradeName}] ${dec.optionName}` : `${lock}#${raw}`)
+      }
+      return out
+    }
+    lines.push(`## 5. 모듈 (장착 & 어시스트)`)
+    for (const slot of SLOTS) {
+      const eq = mods.find((m) => m.slot === slot.id && m.role === 'equipped')
+      const as = mods.find((m) => m.slot === slot.id && m.role === 'assist')
+      const asEff = saveInfo.analytics.assistSubstatEffPct[slot.id] ?? 0
+      lines.push(`### ${slot.name}`)
+      if (eq) {
+        lines.push(
+          `- **주 모듈**: ${getModuleDisplayName(eq.infoIndex)} (${getModuleRarityName(eq.rarity)} · Lv.${eq.level}) — ${getSubTexts(eq).join(', ') || '옵션 없음'}`,
+        )
+      } else {
+        lines.push(`- **주 모듈**: 미장착`)
+      }
+      if (as) {
+        lines.push(
+          `- **어시스트 (효율 ${asEff}%)**: ${getModuleDisplayName(as.infoIndex)} (${getModuleRarityName(as.rarity)} · Lv.${as.level}) — ${getSubTexts(as).join(', ') || '옵션 없음'}`,
+        )
+      }
+      const banLv = saveInfo.reroll.banResearchLevels[slot.id] ?? 0
+      const banIds = saveInfo.reroll.substatBans[slot.id] ?? []
+      if (banLv > 0 || banIds.length > 0) {
+        lines.push(
+          `- **효과 금지 (연구 Lv.${banLv})**: ${banIds.length > 0 ? banIds.map((id) => `#${id}`).join(', ') : '미지정'}`,
+        )
+      }
+    }
+    const epicOwned = mods
+      .filter((m) => m.rarity >= 4)
+      .sort((a, b) => b.rarity - a.rarity || b.level - a.level || a.slot.localeCompare(b.slot))
+    const isNotableMod = (m: SavedModuleItem) =>
+      m.role === 'equipped' ||
+      m.role === 'assist' ||
+      Boolean(MODULE_BY_INDEX[m.infoIndex]) ||
+      m.level >= 100
+    const notableMods = epicOwned.filter(isNotableMod)
+    const fodderMods = epicOwned.filter((m) => !isNotableMod(m))
+    const slotKo: Record<SlotId, string> = {
+      cannon: '대포',
+      armor: '방어구',
+      generator: '발전기',
+      core: '코어',
+    }
+    if (notableMods.length > 0) {
+      lines.push('')
+      lines.push(`### 보유 고유(유니크) · 장착 · Lv.100+ 모듈 (${notableMods.length}개)`)
+      lines.push(`| 슬롯 | 상태 | 모듈명 | 등급 | 레벨 | 개방 서브옵션 |`)
+      lines.push(`| --- | --- | --- | --- | ---: | --- |`)
+      const roleKo = { equipped: '장착', assist: '어시스트', inventory: '보관' } as const
+      for (const m of notableMods) {
+        lines.push(
+          `| ${slotKo[m.slot]} | ${roleKo[m.role]} | ${getModuleDisplayName(m.infoIndex)} | ${getModuleRarityName(m.rarity)} | Lv.${m.level} | ${getSubTexts(m).join(', ') || '-'} |`,
+        )
+      }
+    }
+    if (fodderMods.length > 0) {
+      const bySlot = new Map<SlotId, Map<string, number>>()
+      for (const m of fodderMods) {
+        const rm = bySlot.get(m.slot) ?? new Map<string, number>()
+        const rn = getModuleRarityName(m.rarity)
+        rm.set(rn, (rm.get(rn) ?? 0) + 1)
+        bySlot.set(m.slot, rm)
+      }
+      const summaryParts = SLOTS.map((s) => {
+        const rm = bySlot.get(s.id)
+        if (!rm || rm.size === 0) return null
+        const detail = Array.from(rm.entries())
+          .map(([rn, cnt]) => `${rn} ${cnt}`)
+          .join(' / ')
+        return `${s.name}(${detail})`
+      }).filter((x): x is string => Boolean(x))
+      lines.push(`- **재료용(일반/희귀 기반) 에픽+ 모듈 요약 (${fodderMods.length}개)**: ${summaryParts.join(' · ')}`)
+    }
+    if ((ov.modulePresets ?? []).length > 0) {
+      lines.push('')
+      lines.push(`### 모듈 프리셋`)
+      for (const mp of ov.modulePresets) {
+        const slotTxt = SLOTS.map((slot, sIdx) => {
+          const pMod = mp.primaryGuids[sIdx] ? modByGuid.get(mp.primaryGuids[sIdx]!) : undefined
+          const aMod = mp.assistGuids[sIdx] ? modByGuid.get(mp.assistGuids[sIdx]!) : undefined
+          const pName = pMod ? pMod.name : '-'
+          const aName = aMod ? ` / 어시:${aMod.name}` : ''
+          return `${slot.name}: ${pName}${aName}`
+        }).join(' · ')
+        lines.push(`- **${mp.index + 1}. ${mp.name}**${mp.isCurrent ? ' *(현재)*' : ''}: ${slotTxt}`)
+      }
+    }
+    lines.push('')
+  }
+
+  // 6. Ultimate Weapons
+  if (selectedSections.has('uw')) {
+    const activeUws = UW_TABLES.filter((u) => prog.uwUnlocked[u.id])
+    const lockedUws = UW_TABLES.filter((u) => !prog.uwUnlocked[u.id])
+    lines.push(`## 6. 궁극무기 (UW · 해금 ${activeUws.length}/${UW_TABLES.length})`)
+    lines.push(`| 궁극무기 | 상태 | 스탯 1 | 스탯 2 | 스탯 3 |`)
+    lines.push(`| --- | --- | --- | --- | --- |`)
+    for (const uw of activeUws) {
+      const isOn = saveInfo.analytics.uwOn[uw.id] !== false
+      const cells = [0, 1, 2].map((s) => {
+        const lv = Math.max(0, Math.floor(Number(prog.uwLevels[uw.id * 3 + s] ?? 0)))
+        const maxLv = getUwStatMaxLevel(uw.id, s)
+        const val = uw.tables[s]?.[Math.min(lv, maxLv)]?.val ?? String(getUwStatValue(uw.id, s, lv))
+        return `${uw.stats[s]} ${val} (${lv >= maxLv ? 'MAX' : `Lv.${lv}/${maxLv}`})`
+      })
+      lines.push(
+        `| **${uw.name} (${uw.short})** | ${isOn ? 'ON' : 'OFF'} | ${cells[0]} | ${cells[1]} | ${cells[2]} |`,
+      )
+    }
+    if (lockedUws.length > 0) {
+      lines.push(`- **미해금 궁극무기**: ${lockedUws.map((u) => `${u.name}(${u.short})`).join(', ')}`)
+    }
+    lines.push('')
+  }
+
+  // 7. Guardian & Presets
+  if (selectedSections.has('guardian')) {
+    const eqSet = new Set(ov.guardianChipSlot)
+    lines.push(`## 7. 가디언 칩 (슬롯 ${1 + ov.guardianSlotsUnlocked}칸)`)
+    for (const c of GUARDIAN_CHIPS) {
+      const unlocked = Boolean(ov.guardianChipUnlocked[c.id])
+      const eq = eqSet.has(c.id) ? ' **[장착]**' : ''
+      if (!unlocked) {
+        lines.push(`- ${c.name}: 미해금`)
+      } else {
+        const lvs = [0, 1, 2].map((i) => Math.max(0, Math.floor(Number(ov.guardianChipLevel[c.id * 3 + i] ?? 0))))
+        lines.push(`- **${c.name}**${eq}: ${c.stats[0]} ${lvs[0]} · ${c.stats[1]} ${lvs[1]} · ${c.stats[2]} ${lvs[2]}`)
+      }
+    }
+    if ((ov.guardianPresets ?? []).length > 0) {
+      const chipNameById = new Map<number, string>(GUARDIAN_CHIPS.map((c) => [c.id, c.name]))
+      lines.push('')
+      lines.push(`### 가디언 프리셋`)
+      for (const gp of ov.guardianPresets) {
+        const chipsTxt =
+          gp.chips.length > 0
+            ? gp.chips.map((id) => chipNameById.get(id) ?? `#${id}`).join(', ')
+            : '장착 없음'
+        lines.push(`- **${gp.index + 1}. ${gp.name}**${gp.isCurrent ? ' *(현재)*' : ''}: ${chipsTxt}`)
+      }
+    }
+    lines.push('')
+  }
+
+  // 8. Bots & Presets
+  if (selectedSections.has('bots')) {
+    const bots = computeBotRows(saveInfo, createInitialBotAdjustments(saveInfo))
+    const savedById = new Map(saveInfo.analytics.bots.map((b) => [b.id, b]))
+    lines.push(`## 8. 봇 5종 (프리셋 #${saveInfo.analytics.currentBotPreset + 1})`)
+    for (const b of bots) {
+      if (!b.unlocked) {
+        lines.push(`- ${b.meta.name}: 미해금`)
+      } else {
+        const raw = savedById.get(b.meta.id)
+        const lvTxt = raw?.levels?.length ? ` · 메달레벨 [${raw.levels.slice(0, 4).join('/')}]` : ''
+        lines.push(
+          `- **${b.meta.name}**: 지속 ${formatSec(b.effectiveDuration)} · 쿨 ${formatSec(b.effectiveCooldown)} · 가동률 ${b.uptimePct.toFixed(1)}% (연구 지속 Lv.${b.labDurLv} / 쿨 Lv.${b.labCdLv}${lvTxt})`,
+        )
+      }
+    }
+    if ((ov.botPresets ?? []).length > 1) {
+      lines.push('')
+      lines.push(`### 봇 프리셋`)
+      for (const bp of ov.botPresets) {
+        const txt = bp.bots
+          .filter((b) => b.unlocked)
+          .map((b) => `${b.name.replace(' 봇', '')}(${b.levels.slice(0, 4).join('/')})`)
+          .join(' · ')
+        lines.push(`- **${bp.index + 1}. ${bp.name}**${bp.isCurrent ? ' *(현재)*' : ''}: ${txt || '잠금/미설정'}`)
+      }
+    }
+    lines.push('')
+  }
+
+  // 9. Timeline summary
+  if (selectedSections.has('timeline')) {
+    const simParams = createInitialSimParams(saveInfo)
+    const uwRows = computeUwRows(saveInfo, simParams, createInitialUwAdjustments(saveInfo))
+    const botRows = computeBotRows(saveInfo, createInitialBotAdjustments(saveInfo))
+    const eff = saveInfo.analytics.assistSubstatEffPct
+    lines.push(`## 9. UW · 모듈 · 봇 가동률 요약`)
+    lines.push(
+      `- 설정: 특전 ${simParams.perkEnabled ? 'ON' : 'OFF'} · 멀넥 ${simParams.mvnEnabled ? 'ON' : 'OFF'} · 은압 ${simParams.gcompEnabled ? `ON (패키지 ${simParams.pkgChancePct}%)` : 'OFF'} · 회복패키지 카드 ★${saveInfo.analytics.recoveryPackageCardLevel} · 웨이브가속 카드 ★${saveInfo.analytics.waveAcceleratorCardLevel}`,
+    )
+    lines.push(
+      `- 어시스트 서브옵션 효율: 대포 ${eff.cannon}% · 방어구 ${eff.armor}% · 발전기 ${eff.generator}% · 코어 ${eff.core}%`,
+    )
+    for (const r of uwRows.filter((u) => u.unlocked)) {
+      lines.push(
+        `- **${r.meta.name}**: 지속 ${formatSec(r.effectiveDuration)} · 쿨 ${formatSec(r.effectiveCooldown)} · 가동률 ${r.uptimePct.toFixed(1)}%${r.uptimePct >= 99.9 ? ' (**무한**)' : ''}`,
+      )
+    }
+    for (const b of botRows.filter((x) => x.unlocked)) {
+      lines.push(
+        `- **${b.meta.name}**: 지속 ${formatSec(b.effectiveDuration)} · 쿨 ${formatSec(b.effectiveCooldown)} · 가동률 ${b.uptimePct.toFixed(1)}%`,
+      )
+    }
+    lines.push('')
+  }
+
+  // 10. Perks & Presets
+  if (selectedSections.has('perk')) {
+    const autoPickLabLv = Math.max(0, Math.floor(Number(prog.researchLevels[153] ?? 0)))
+    const perkName = (id: number) => OVERVIEW_TABLES.perks[String(id)]?.text ?? `#${id}`
+    const autoSlice =
+      autoPickLabLv > 0 ? ov.perkAutoPickOrder.slice(0, autoPickLabLv) : ov.perkAutoPickOrder
+    lines.push(`## 10. 특전 (Perk) 설정 (자동 선택 랭킹 연구 Lv.${autoPickLabLv})`)
+    lines.push(`- **첫 특전**: ${ov.perkFirstIndices.map(perkName).join(', ') || '미설정'}`)
+    lines.push(`- **금지 특전 (${ov.perkBannedIndices.length})**: ${ov.perkBannedIndices.map(perkName).join(', ') || '없음'}`)
+    lines.push(
+      `- **자동 선택 순서 (${autoSlice.length})**: ${autoSlice.map((id, i) => `${i + 1}. ${perkName(id)}`).join(' · ') || '미설정'}`,
+    )
+    if ((ov.perkPresets ?? []).length > 0) {
+      lines.push('')
+      lines.push(`### 특전 프리셋`)
+      for (const pp of ov.perkPresets) {
+        const autoTxt = pp.autoIds
+          .slice(0, autoPickLabLv > 0 ? autoPickLabLv : pp.autoIds.length)
+          .map((id, i) => `${i + 1}.${perkName(id)}`)
+          .join(' · ')
+        lines.push(
+          `- **${pp.index + 1}. ${pp.name}**${pp.isCurrent ? ' *(현재)*' : ''}: 첫특전 [${pp.firstSlots.map(perkName).join(', ') || '미설정'}] · 금지(${pp.banIds.length}) [${pp.banIds.map(perkName).join(', ') || '없음'}] · 자동순서 [${autoTxt || '미설정'}]`,
+        )
+      }
+    }
+    lines.push('')
+  }
+
+  // 11. Relics
+  if (selectedSections.has('relic')) {
+    const unlocked = ov.relicsUnlocked
+    const totalMap = new Map<string, { count: number; ownedCount: number; ownedSum: number; totalSum: number; unit: string }>()
+    let ownedTotal = 0
+    for (const r of RELIC_TABLES.rows) {
+      const cur = totalMap.get(r.key) ?? {
+        count: 0,
+        ownedCount: 0,
+        ownedSum: 0,
+        totalSum: 0,
+        unit: r.unit || RELIC_TABLES.statMeta[r.key]?.unit || '%',
+      }
+      const delta = r.op * r.amount
+      cur.count++
+      cur.totalSum += delta
+      if ((unlocked[r.rawId] ?? 0) > 0) {
+        cur.ownedCount++
+        cur.ownedSum += delta
+        ownedTotal++
+      }
+      totalMap.set(r.key, cur)
+    }
+    const fmtVal = (v: number, unit: string) => {
+      const rounded = Math.round(v * 100) / 100
+      return `${rounded > 0 ? '+' : ''}${rounded}${unit}`
+    }
+    lines.push(`## 11. 유물 (Relic · 보유 ${ownedTotal}/${RELIC_TABLES.rows.length}종)`)
+    lines.push(`| 스탯 | 보유 보너스 | 전체 합계 | 수집률 |`)
+    lines.push(`| --- | ---: | ---: | ---: |`)
+    const entries = Array.from(totalMap.entries()).sort((a, b) => {
+      const ia = RELIC_DISPLAY_ORDER.indexOf(a[0] as (typeof RELIC_DISPLAY_ORDER)[number])
+      const ib = RELIC_DISPLAY_ORDER.indexOf(b[0] as (typeof RELIC_DISPLAY_ORDER)[number])
+      if (ia >= 0 && ib >= 0) return ia - ib
+      if (ia >= 0) return -1
+      if (ib >= 0) return 1
+      return a[0].localeCompare(b[0])
+    })
+    for (const [key, st] of entries) {
+      const label = RELIC_LABEL_KO[key] ?? RELIC_TABLES.statMeta[key]?.label ?? key
+      lines.push(
+        `| ${label} | ${fmtVal(st.ownedSum, st.unit)} | ${fmtVal(st.totalSum, st.unit)} | ${st.ownedCount}/${st.count} |`,
+      )
+    }
+    const byObtain = new Map<string, { owned: number; total: number }>()
+    for (const r of RELIC_TABLES.rows) {
+      const k = r.obtainType || '기타'
+      const cur = byObtain.get(k) ?? { owned: 0, total: 0 }
+      cur.total++
+      if ((unlocked[r.rawId] ?? 0) > 0) cur.owned++
+      byObtain.set(k, cur)
+    }
+    lines.push('')
+    lines.push(
+      `- **획득처별 수집 현황**: ${Array.from(byObtain.entries())
+        .map(([k, v]) => `${k} ${v.owned}/${v.total}`)
+        .join(' · ')}`,
+    )
+    lines.push('')
+  }
+
+  // 12. Vault
+  if (selectedSections.has('vault')) {
+    lines.push(
+      `## 12. 금고 (Vault · 보유 열쇠 ${ov.currencies.keysCur.toLocaleString()} / 누적 ${ov.currencies.keysTotal.toLocaleString()})`,
+    )
+    if (ov.vaultIsV29) {
+      lines.push(`- v29 금고 · 해금 그룹 ${ov.vaultV29GroupsCount}개 · 업그레이드 ${ov.vaultV29Upgrades.length}종`)
+      if (ov.vaultV29Upgrades.length > 0) {
+        lines.push(ov.vaultV29Upgrades.map((u) => `#${u.id} Lv.${u.level}`).join(' · '))
+      }
+    } else {
+      const harm = OVERVIEW_TABLES.vaultHarmony
+        .map((name, idx) => ({ name, unlocked: Boolean(ov.vaultHarmonyUnlocked[idx]) }))
+        .filter((n) => n.unlocked)
+      const pow = OVERVIEW_TABLES.vaultPower
+        .map((name, idx) => ({
+          name,
+          lv: Math.floor(Number(ov.vaultPowerLevels[idx] ?? 0)),
+          unlocked: Boolean(ov.vaultPowerUnlocked[idx]),
+        }))
+        .filter((n) => n.unlocked || n.lv > 0)
+      lines.push(
+        `- **하모니 (${harm.length}/${OVERVIEW_TABLES.vaultHarmony.length})**: ${harm.map((n) => n.name).join(', ') || '없음'}`,
+      )
+      lines.push(
+        `- **파워 (${pow.length}/${OVERVIEW_TABLES.vaultPower.length})**: ${pow.map((n) => `${n.name} Lv.${Math.max(1, n.lv)}`).join(', ') || '없음'}`,
+      )
+    }
+    lines.push('')
+  }
+
+  // 13. Tournament (league bests across all records + recent 15 table)
+  if (selectedSections.has('tournament')) {
+    const allRecords = mergeTournamentRecords(saveInfo.analytics.tournamentRecords)
+    const records = allRecords.slice(0, 15)
+    lines.push(`## 13. 토너먼트 기록 (최근 ${records.length}회 / 누적 ${allRecords.length}회)`)
+    if (allRecords.length === 0) {
+      lines.push(`- 기록 없음`)
+    } else {
+      const recent2 = allRecords.slice(0, 2)
+      const wkStones = recent2.reduce((s, r) => s + (getTournamentReward(r.leagueId, r.rank, 'v29')?.stones ?? 0), 0)
+      const wkGems = recent2.reduce((s, r) => s + (getTournamentReward(r.leagueId, r.rank, 'v29')?.gems ?? 0), 0)
+      const wkKeys = recent2.reduce((s, r) => s + (getTournamentReward(r.leagueId, r.rank, 'v29')?.keys ?? 0), 0)
+      if (recent2.length > 0) {
+        lines.push(
+          `- **최근 2회(주간) 보상 합계 (v29 기준)**: 스톤 \`${wkStones}\` · 보석 \`${wkGems}\` · 열쇠 \`${wkKeys}\``,
+        )
+      }
+      const byLeague = new Map<number, { bestWave: number; bestRank: number | null; count: number }>()
+      for (const r of allRecords) {
+        const cur = byLeague.get(r.leagueId) ?? { bestWave: 0, bestRank: null, count: 0 }
+        cur.count++
+        if (r.wave > cur.bestWave) cur.bestWave = r.wave
+        if (r.rank !== null && (cur.bestRank === null || r.rank < cur.bestRank)) cur.bestRank = r.rank
+        byLeague.set(r.leagueId, cur)
+      }
+      lines.push(
+        `- **리그별 최고 기록**: ${Array.from(byLeague.entries())
+          .sort((a, b) => b[0] - a[0])
+          .map(
+            ([lid, st]) =>
+              `${getTournamentLeague(lid).name} ${st.count}회 (최고 W${st.bestWave.toLocaleString()}${st.bestRank !== null ? ` / ${st.bestRank}위` : ''})`,
+          )
+          .join(' · ')}`,
+      )
+      lines.push('')
+      lines.push(`| 회차 | 날짜 | 리그 | 웨이브 | 순위 | 결과 | 보상 (스톤/보석/열쇠) | 메모 |`)
+      lines.push(`| --- | --- | --- | ---: | ---: | --- | --- | --- |`)
+      for (const r of records) {
+        const lg = getTournamentLeague(r.leagueId)
+        const out = getTournamentOutcome(r.leagueId, r.rank)
+        const outKo =
+          out === 'promote' ? '승급' : out === 'demote' ? '강등' : out === 'stay' ? '잔류' : '-'
+        const rw = getTournamentReward(r.leagueId, r.rank, 'v29')
+        lines.push(
+          `| #${r.tournamentNumber || '-'} | ${r.dateMs ? formatDateTime(r.dateMs).slice(0, 10) : '-'} | ${lg.name} | W${r.wave.toLocaleString()} | ${r.rank !== null ? `${r.rank}위` : '-'} | ${outKo} | ${rw ? `${rw.stones} / ${rw.gems} / ${rw.keys}` : '-'} | ${r.note || '-'} |`,
+        )
+      }
+    }
+    lines.push('')
+  }
+
+  // 14. Battle Report (per-tier averages across all runs + recent 15 table + 10 detailed)
+  if (selectedSections.has('battle')) {
+    const allRuns = mergeBattleHistory(saveInfo.analytics.battleHistory).filter((r) => !r.isTournament)
+    const runs = allRuns.slice(0, 15)
+    lines.push(`## 14. 배틀 리포트 · 파밍 런 기록 (최근 ${runs.length}건 / 누적 ${allRuns.length}건)`)
+    if (runs.length === 0) {
+      lines.push(`- 기록 없음`)
+    } else {
+      const byTier = new Map<number, { cnt: number; waveSum: number; cphSum: number; cellPhSum: number }>()
+      for (const r of allRuns) {
+        const hrs = Math.max(1 / 60, r.realTimeSec / 3600)
+        const cur = byTier.get(r.tier) ?? { cnt: 0, waveSum: 0, cphSum: 0, cellPhSum: 0 }
+        cur.cnt++
+        cur.waveSum += r.wave
+        cur.cphSum += r.coins / hrs
+        cur.cellPhSum += r.cells / hrs
+        byTier.set(r.tier, cur)
+      }
+      lines.push(`### 티어별 파밍 평균`)
+      lines.push(`| 티어 | 판수 | 평균 웨이브 | 평균 코인/h | 평균 셀/h |`)
+      lines.push(`| --- | ---: | ---: | ---: | ---: |`)
+      for (const [tier, st] of Array.from(byTier.entries()).sort((a, b) => b[0] - a[0])) {
+        lines.push(
+          `| T${tier} | ${st.cnt}판 | W${Math.round(st.waveSum / st.cnt).toLocaleString()} | ${formatCompactNumber(st.cphSum / st.cnt)}/h | ${formatCompactNumber(st.cellPhSum / st.cnt)}/h |`,
+        )
+      }
+      lines.push('')
+      lines.push(`### 파밍 런 목록`)
+      lines.push(`| 날짜 | 티어 | 웨이브 | 시간 | 코인 (시간당) | 셀 (시간당) | 리롤 파편 | 종료 원인 |`)
+      lines.push(`| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |`)
+      for (const r of runs) {
+        const hrs = Math.max(1 / 60, r.realTimeSec / 3600)
+        lines.push(
+          `| ${r.dateMs ? formatDateTime(r.dateMs) : '-'} | T${r.tier} | W${r.wave.toLocaleString()} | ${formatDuration(r.realTimeSec)} | ${formatCompactNumber(r.coins)} (${formatCompactNumber(r.coins / hrs)}/h) | ${formatCompactNumber(r.cells)} (${formatCompactNumber(r.cells / hrs)}/h) | ${formatCompactNumber(r.rerollShards)} | ${r.killedBy || '-'} |`,
+        )
+      }
+
+      const detailedRuns = runs.filter((r) => r.details).slice(0, 10)
+      if (detailedRuns.length > 0) {
+        lines.push('')
+        lines.push(`### 최근 파밍 런 상세 브레이크다운 (${detailedRuns.length}건)`)
+        for (const r of detailedRuns) {
+          const d = r.details!
+          const coinParts: string[] = []
+          if ((d.coinsGoldenTower ?? 0) > 0) coinParts.push(`황타 ${formatCompactNumber(d.coinsGoldenTower!)}`)
+          if ((d.coinsBlackHole ?? 0) > 0) coinParts.push(`블홀 ${formatCompactNumber(d.coinsBlackHole!)}`)
+          if ((d.coinsDeathWave ?? 0) > 0) coinParts.push(`죽파 ${formatCompactNumber(d.coinsDeathWave!)}`)
+          if ((d.coinsSpotlight ?? 0) > 0) coinParts.push(`스라 ${formatCompactNumber(d.coinsSpotlight!)}`)
+          if ((d.coinsGoldenBot ?? 0) > 0) coinParts.push(`황금봇 ${formatCompactNumber(d.coinsGoldenBot!)}`)
+          if ((d.coinsCriticalCoin ?? 0) > 0) coinParts.push(`치명코인 ${formatCompactNumber(d.coinsCriticalCoin!)}`)
+          if ((d.coinsWaveSkip ?? 0) > 0) coinParts.push(`스킵 ${formatCompactNumber(d.coinsWaveSkip!)}`)
+          if ((d.highestCpm ?? 0) > 0) coinParts.push(`최고CPM ${formatCompactNumber(d.highestCpm!)}/m`)
+          const combatParts: string[] = []
+          if ((d.damageDealt ?? 0) > 0) combatParts.push(`총딜 ${formatCompactNumber(d.damageDealt!)}`)
+          if ((d.totalEnemies ?? 0) > 0) combatParts.push(`처치 ${formatCompactNumber(d.totalEnemies!)}`)
+          if ((d.totalElites ?? 0) > 0) combatParts.push(`엘리트 ${d.totalElites!.toLocaleString()}`)
+          if ((d.totalBoss ?? 0) > 0) combatParts.push(`보스 ${d.totalBoss!.toLocaleString()}`)
+          if ((d.wavesSkipped ?? 0) > 0) combatParts.push(`스킵 ${d.wavesSkipped!.toLocaleString()}W`)
+          if ((d.attackLevelSkips ?? 0) > 0 || (d.healthLevelSkips ?? 0) > 0) {
+            combatParts.push(`ALS ${d.attackLevelSkips ?? 0} / HLS ${d.healthLevelSkips ?? 0}`)
+          }
+          if ((d.deathDefy ?? 0) > 0) combatParts.push(`데스디파이 ${d.deathDefy}회`)
+          if ((d.gemsThisRound ?? 0) > 0) combatParts.push(`보석 +${d.gemsThisRound}`)
+          lines.push(
+            `- **T${r.tier} W${r.wave.toLocaleString()}** (${r.dateMs ? formatDateTime(r.dateMs) : '-'} · ${formatDuration(r.realTimeSec)})`,
+          )
+          if (coinParts.length > 0) lines.push(`  - 코인 상세: ${coinParts.join(' · ')}`)
+          if (combatParts.length > 0) lines.push(`  - 전투 통계: ${combatParts.join(' · ')}`)
+        }
+      }
+    }
+    lines.push('')
+  }
+
+  return lines.join('\n').trim() + '\n'
+}
+
+export function downloadSummaryMarkdown(markdown: string): void {
+  const now = new Date()
+  const ts = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`
+  const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `towerlab_summary_${ts}.md`
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}
+
+export async function copySummaryMarkdownToClipboard(markdown: string): Promise<boolean> {
+  if (!navigator.clipboard?.writeText) return false
+  await navigator.clipboard.writeText(markdown)
   return true
 }

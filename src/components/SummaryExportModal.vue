@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import type { ParsedSaveInfo } from '@/types/module'
 import {
   SUMMARY_SECTION_OPTIONS,
   buildAllInOneSummaryCanvas,
+  buildAllInOneSummaryMarkdown,
+  copySummaryMarkdownToClipboard,
   copySummaryPngToClipboard,
+  downloadSummaryMarkdown,
   downloadSummaryPng,
   type SummarySectionKey,
 } from '@/utils/summaryExporter'
@@ -20,14 +23,34 @@ const emit = defineEmits<{
 }>()
 
 type PreviewZoom = 'fit' | 100 | 125 | 150
+type ExportFormat = 'image' | 'markdown'
 
 const selectedSections = ref<Set<SummarySectionKey>>(
   new Set(SUMMARY_SECTION_OPTIONS.map((o) => o.key)),
 )
+const exportFormat = ref<ExportFormat>('image')
 const previewZoom = ref<PreviewZoom>(100)
 const previewWrap = ref<HTMLDivElement | null>(null)
 const currentCanvas = ref<HTMLCanvasElement | null>(null)
 const isCopying = ref(false)
+
+const markdownText = computed(() => {
+  if (!props.open || !props.saveInfo || selectedSections.value.size === 0) return ''
+  return buildAllInOneSummaryMarkdown(props.saveInfo, selectedSections.value)
+})
+
+const markdownStats = computed(() => {
+  if (!markdownText.value) return ''
+  const lineCount = markdownText.value.split('\n').length
+  return `${lineCount.toLocaleString()}줄 · ${markdownText.value.length.toLocaleString()}자 (Markdown)`
+})
+
+function setExportFormat(fmt: ExportFormat) {
+  exportFormat.value = fmt
+  if (fmt === 'image') {
+    void nextTick(renderPreview)
+  }
+}
 
 function applyCanvasDisplaySize(canvas: HTMLCanvasElement) {
   if (previewZoom.value === 'fit') {
@@ -49,7 +72,7 @@ function setZoom(z: PreviewZoom) {
 }
 
 function renderPreview() {
-  if (!props.open || !props.saveInfo || !previewWrap.value) return
+  if (!props.open || !props.saveInfo || exportFormat.value !== 'image' || !previewWrap.value) return
   previewWrap.value.innerHTML = ''
   if (selectedSections.value.size === 0) {
     currentCanvas.value = null
@@ -83,12 +106,35 @@ function clearAll() {
 }
 
 function handleDownload() {
+  if (exportFormat.value === 'markdown') {
+    if (!markdownText.value) return
+    downloadSummaryMarkdown(markdownText.value)
+    emit('notify', '마크다운(.md) 파일이 다운로드되었습니다.', 'success')
+    return
+  }
   if (!currentCanvas.value) return
   downloadSummaryPng(currentCanvas.value)
   emit('notify', '한 장 모아보기 PNG 파일이 다운로드되었습니다.', 'success')
 }
 
 async function handleCopyImage() {
+  if (exportFormat.value === 'markdown') {
+    if (!markdownText.value || isCopying.value) return
+    isCopying.value = true
+    try {
+      const ok = await copySummaryMarkdownToClipboard(markdownText.value)
+      if (ok) {
+        emit('notify', '마크다운 텍스트가 클립보드에 복사되었습니다.', 'success')
+      } else {
+        emit('notify', '클립보드 복사가 지원되지 않습니다. .md 다운로드를 이용해 주세요.', 'warn')
+      }
+    } catch {
+      emit('notify', '마크다운 복사에 실패했습니다. .md 다운로드를 이용해 주세요.', 'warn')
+    } finally {
+      isCopying.value = false
+    }
+    return
+  }
   if (!currentCanvas.value || isCopying.value) return
   isCopying.value = true
   try {
@@ -140,14 +186,34 @@ onUnmounted(() => {
       <div class="card-surface modal-panel">
         <div class="modal-header">
           <div>
-            <h2 id="summary-export-title" class="modal-title">한 장 모아보기 PNG 내보내기</h2>
+            <h2 id="summary-export-title" class="modal-title">한 장 모아보기 내보내기</h2>
             <p class="modal-sub">
-              원하는 섹션만 체크해서 하나의 고해상도 PNG 이미지로 바로 저장하거나 복사할 수 있습니다.
+              원하는 섹션만 체크해서 고해상도 PNG 이미지 또는 마크다운(.md) 텍스트로 저장하거나 복사할 수 있습니다.
             </p>
           </div>
-          <button type="button" class="close-btn" aria-label="닫기" @click="emit('close')">
-            ×
-          </button>
+          <div class="header-right-tools">
+            <div class="format-toggle" role="group" aria-label="내보내기 형식">
+              <button
+                type="button"
+                class="format-btn"
+                :class="{ active: exportFormat === 'image' }"
+                @click="setExportFormat('image')"
+              >
+                이미지 (PNG)
+              </button>
+              <button
+                type="button"
+                class="format-btn"
+                :class="{ active: exportFormat === 'markdown' }"
+                @click="setExportFormat('markdown')"
+              >
+                마크다운 (MD)
+              </button>
+            </div>
+            <button type="button" class="close-btn" aria-label="닫기" @click="emit('close')">
+              ×
+            </button>
+          </div>
         </div>
 
         <div class="toolbar-row">
@@ -165,7 +231,7 @@ onUnmounted(() => {
             <button type="button" class="sec-chip sec-chip-all" @click="selectAll">전체 선택</button>
             <button type="button" class="sec-chip sec-chip-all" @click="clearAll">전체 해제</button>
           </div>
-          <div class="zoom-controls" role="group" aria-label="미리보기 확대 배율">
+          <div v-if="exportFormat === 'image'" class="zoom-controls" role="group" aria-label="미리보기 확대 배율">
             <button
               type="button"
               class="zoom-btn"
@@ -205,29 +271,47 @@ onUnmounted(() => {
           <div v-if="selectedSections.size === 0" class="empty-preview">
             포함할 섹션을 하나 이상 선택해 주세요.
           </div>
-          <div ref="previewWrap" class="preview-host" />
+          <div v-else-if="exportFormat === 'image'" ref="previewWrap" class="preview-host" />
+          <pre v-else class="markdown-preview">{{ markdownText }}</pre>
         </div>
 
         <div class="modal-footer">
-          <span v-if="currentCanvas" class="dim-note mono">
+          <span v-if="exportFormat === 'image' && currentCanvas" class="dim-note mono">
             해상도 {{ currentCanvas.width }} × {{ currentCanvas.height }} px (2x PNG)
           </span>
+          <span v-else-if="exportFormat === 'markdown' && markdownText" class="dim-note mono">
+            {{ markdownStats }}
+          </span>
+          <span v-else class="dim-note mono"></span>
           <div class="footer-actions">
             <button
               type="button"
               class="btn btn-ghost"
-              :disabled="!currentCanvas || isCopying"
+              :disabled="
+                isCopying ||
+                (exportFormat === 'image' ? !currentCanvas : !markdownText)
+              "
               @click="handleCopyImage"
             >
-              {{ isCopying ? '복사 중...' : '이미지 복사' }}
+              {{
+                isCopying
+                  ? '복사 중...'
+                  : exportFormat === 'markdown'
+                    ? '마크다운 복사'
+                    : '이미지 복사'
+              }}
             </button>
             <button
               type="button"
               class="btn btn-primary"
-              :disabled="!currentCanvas"
+              :disabled="exportFormat === 'image' ? !currentCanvas : !markdownText"
               @click="handleDownload"
             >
-              한 장 PNG 다운로드
+              {{
+                exportFormat === 'markdown'
+                  ? '마크다운 (.md) 다운로드'
+                  : '한 장 PNG 다운로드'
+              }}
             </button>
           </div>
         </div>
@@ -264,6 +348,57 @@ onUnmounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+}
+
+.header-right-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.format-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-inner);
+  border: 1px solid var(--border-strong);
+}
+
+.format-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.format-btn:hover {
+  color: #ffffff;
+}
+
+.format-btn.active {
+  background: #4f46e5;
+  color: #ffffff;
+  box-shadow: 0 4px 12px -4px rgba(79, 70, 229, 0.8);
+}
+
+.markdown-preview {
+  margin: 0;
+  padding: 14px 16px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #e2e8f0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
 }
 
 .modal-title {

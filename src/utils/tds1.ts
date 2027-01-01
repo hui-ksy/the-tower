@@ -992,7 +992,17 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
 
   const rerollShards = Math.max(
     0,
-    Math.floor(Number(pickLooseNum(parsedObj.moduleRerollCurrency ?? parsedObj.ModuleRerollCurrency) ?? 0)),
+    Math.floor(
+      Number(
+        pickLooseNum(
+          parsedObj.moduleRerollCurrency_v2 ??
+            parsedObj.moduleRerollCurrency ??
+            parsedObj.ModuleRerollCurrency ??
+            parsedObj.moduleRerollCurrencyCurrent ??
+            parsedObj.rerollShards,
+        ) ?? 0,
+      ),
+    ),
   )
 
   const harmonyUnlocked = toBoolArray(parsedObj.harmonyNodesUnlocked)
@@ -1200,24 +1210,54 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
     { id: 'flame', name: '화염 봇', key: 'flameBotPresets' },
     { id: 'bot', name: '봇봇', key: 'botBotPresets' },
   ]
-  const bots: BotSavedState[] = BOT_KEYS.map(({ id, name, key }) => {
-    const rawList = readListItems(parsedObj[key])
-    const presetRaw = rawList[currentBotPreset] ?? rawList[0]
-    let presetObj: Record<string, unknown> | null = null
+  const parseBotPresetObj = (presetRaw: unknown): Record<string, unknown> | null => {
     if (typeof presetRaw === 'string') {
       try {
-        presetObj = JSON.parse(presetRaw) as Record<string, unknown>
+        return JSON.parse(presetRaw) as Record<string, unknown>
       } catch {
-        presetObj = null
+        return null
       }
-    } else if (presetRaw && typeof presetRaw === 'object') {
-      presetObj = presetRaw as Record<string, unknown>
     }
+    if (presetRaw && typeof presetRaw === 'object') {
+      return presetRaw as Record<string, unknown>
+    }
+    return null
+  }
+  const botRawLists = BOT_KEYS.map(({ id, name, key }) => ({
+    id,
+    name,
+    list: readListItems(parsedObj[key]),
+  }))
+  const bots: BotSavedState[] = botRawLists.map(({ id, name, list }) => {
+    const presetObj = parseBotPresetObj(list[currentBotPreset] ?? list[0])
     const unlocked = Boolean(presetObj?.unlocked)
     const active = Boolean(presetObj?.active ?? unlocked)
     const levels = toNumArray(presetObj?.selectedLevels ?? presetObj?.levels)
     return { id, name, unlocked, active, levels }
   })
+  const botPresetNameArr = readListItems(parsedObj.botPresetName).map((v) => String(v ?? '').trim())
+  const botPresetSlotCount = Math.max(
+    botPresetNameArr.length,
+    ...botRawLists.map((b) => b.list.length),
+  )
+  const botPresets: SaveOverviewStats['botPresets'] = []
+  for (let pi = 0; pi < botPresetSlotCount; pi++) {
+    const pBots: BotSavedState[] = botRawLists.map(({ id, name, list }) => {
+      const presetObj = parseBotPresetObj(list[pi])
+      const unlocked = Boolean(presetObj?.unlocked)
+      const active = Boolean(presetObj?.active ?? unlocked)
+      const levels = toNumArray(presetObj?.selectedLevels ?? presetObj?.levels)
+      return { id, name, unlocked, active, levels }
+    })
+    const anyUnlocked = pBots.some((b) => b.unlocked)
+    botPresets.push({
+      index: pi,
+      name: botPresetNameArr[pi] || `프리셋 ${pi + 1}`,
+      isCurrent: pi === currentBotPreset,
+      unlocked: anyUnlocked,
+      bots: pBots,
+    })
+  }
 
   // Cards (Recovery Package = 23, Wave Accelerator = 31)
   const cardUnlocked = toBoolArray(parsedObj.cardUnlocked ?? parsedObj.CardUnlocked)
@@ -1273,6 +1313,220 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
 
   const cardMasteryUnlocked = toBoolArray(parsedObj.cardMasteryUnlocked)
   const cardSlotsUnlocked = Math.max(0, Math.floor(numOf('slotsUnlocked')))
+
+  // Card Presets (stride 28 slots per preset, matching reference.html)
+  const presetNameArr = readListItems(parsedObj.presetName).map((v) => String(v ?? '').trim())
+  const wsPresetNameArr = readListItems(parsedObj.workshopPresetName).map((v) =>
+    String(v ?? '').trim(),
+  )
+  const currentCardPreset = Math.floor(numOf('currentPreset'))
+  const slotPresetCardInt = readListItems(parsedObj.slotPresetCardInt).map((x) =>
+    Math.floor(readEnumOrNum(x)),
+  )
+  const slotPresetCardAssignedBool = toBoolArray(parsedObj.slotPresetCardAssignedBool)
+  const CARDS_PER_PRESET = 28
+  const cardPresetCount =
+    slotPresetCardInt.length >= CARDS_PER_PRESET
+      ? Math.floor(slotPresetCardInt.length / CARDS_PER_PRESET)
+      : Math.max(presetNameArr.length, 0)
+  const cardPresets: SaveOverviewStats['cardPresets'] = []
+  for (let pi = 0; pi < cardPresetCount; pi++) {
+    const start = pi * CARDS_PER_PRESET
+    const ids = slotPresetCardInt.slice(start, start + CARDS_PER_PRESET)
+    const assigned = slotPresetCardAssignedBool.slice(start, start + CARDS_PER_PRESET)
+    const equippedIds: number[] = []
+    for (let si = 0; si < ids.length; si++) {
+      const id = ids[si] ?? 0
+      const isAssigned = assigned.length > si ? Boolean(assigned[si]) : id > 0
+      if (isAssigned && id >= 0) equippedIds.push(id)
+    }
+    const name = presetNameArr[pi] || wsPresetNameArr[pi] || `프리셋 ${pi + 1}`
+    cardPresets.push({
+      index: pi,
+      name,
+      isCurrent: pi === currentCardPreset,
+      cardIds: equippedIds,
+    })
+  }
+
+  // Module Presets
+  const currentModulePreset = Math.floor(numOf('currentModulePreset'))
+  const modulePresetsRaw = readListItems(parsedObj.modulePresets)
+  const modulePresets: SaveOverviewStats['modulePresets'] = modulePresetsRaw
+    .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+    .map((p, idx) => ({
+      index: idx,
+      name: String(p.presetName ?? '').trim() || `프리셋 ${idx + 1}`,
+      isCurrent: idx === currentModulePreset,
+      primaryGuids: readListItems(p.primaryModuleGuids).map((x) => String(x ?? '').trim()),
+      assistGuids: readListItems(p.assistModuleGuids).map((x) => String(x ?? '').trim()),
+    }))
+
+  // Guardian Presets
+  const currentGuardianPreset = Math.floor(numOf('currentGuardianPreset'))
+  const guardianPresetsRaw = readListItems(parsedObj.guardianPresets)
+  const guardianPresets: SaveOverviewStats['guardianPresets'] = guardianPresetsRaw
+    .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+    .map((p, idx) => ({
+      index: idx,
+      name: String(p.presetName ?? '').trim() || `프리셋 ${idx + 1}`,
+      isCurrent: idx === currentGuardianPreset,
+      unlocked: Boolean(p.unlocked),
+      slotsUnlocked: Math.max(0, Math.floor(readEnumOrNum(p.slotsUnlocked))),
+      chips: readListItems(p.chipSlot)
+        .map((c) => Math.floor(readEnumOrNum(c)))
+        .filter((c) => c >= 0),
+    }))
+
+  // Workshop Presets (with per-preset level arrays)
+  const currentWorkshopPreset = Math.floor(numOf('currentWorkshopPreset'))
+  const presetWsCoins = toNumArray(parsedObj.presetTotalCoinsSpentWorkshop)
+  const presetEnhCoins = toNumArray(parsedObj.presetTotalCoinsSpentEnhancements)
+  const wsPresetCount = Math.max(
+    wsPresetNameArr.length,
+    presetWsCoins.length,
+    presetEnhCoins.length,
+  )
+  const cutPresetArr = (raw: unknown, pi: number): number[] => {
+    const items = readListItems(raw)
+    if (items.length === 0) return []
+    const el = items[pi]
+    if (
+      Array.isArray(el) ||
+      ArrayBuffer.isView(el) ||
+      (el && typeof el === 'object' && '_items' in (el as Record<string, unknown>))
+    ) {
+      return toNumArray(el)
+    }
+    const flat = toNumArray(items)
+    if (!wsPresetCount || flat.length === 0) return []
+    const stride = Math.floor(flat.length / wsPresetCount)
+    if (stride <= 0) return []
+    return flat.slice(pi * stride, (pi + 1) * stride)
+  }
+  const workshopPresets: SaveOverviewStats['workshopPresets'] = []
+  for (let pi = 0; pi < wsPresetCount; pi++) {
+    const isCur = pi === currentWorkshopPreset
+    const wsCoins = isCur ? numOf('totalCoinsSpentWorkshop') : (presetWsCoins[pi] ?? 0)
+    const enhCoins = isCur ? numOf('totalCoinsSpentEnhancements') : (presetEnhCoins[pi] ?? 0)
+    workshopPresets.push({
+      index: pi,
+      name: wsPresetNameArr[pi] || `프리셋 ${pi + 1}`,
+      isCurrent: isCur,
+      workshopCoinsSpent: wsCoins,
+      enhCoinsSpent: enhCoins,
+      attack: isCur ? progress.workshopAttack : cutPresetArr(parsedObj.presetUpgradeWorkshopLevel, pi),
+      defense: isCur ? progress.workshopDefense : cutPresetArr(parsedObj.presetUpgradeWorkshopDefenseLevel, pi),
+      utility: isCur ? progress.workshopUtility : cutPresetArr(parsedObj.presetUpgradeWorkshopUtilityLevel, pi),
+      enhAttack: isCur ? progress.enhAttack : cutPresetArr(parsedObj.presetEnhancementLevel, pi),
+      enhDefense: isCur ? progress.enhDefense : cutPresetArr(parsedObj.presetEnhancementDefenseLevel, pi),
+      enhUtility: isCur ? progress.enhUtility : cutPresetArr(parsedObj.presetEnhancementUtilityLevel, pi),
+    })
+  }
+
+  // Active Labs (5 slots: running research index, speed, remaining speedup & completion date)
+  const labResearchInt = toNumArray(parsedObj.labResearchInt)
+  const labActiveBool = toBoolArray(parsedObj.labActiveBool)
+  const labSpeedUpRemainingSeconds = toNumArray(parsedObj.labSpeedUpRemainingSeconds)
+  const researchPercentComplete = toNumArray(parsedObj.researchPercentComplete)
+  const researchCompleteDateRaw = readListItems(parsedObj.researchCompleteDate)
+  const activeLabs: SaveOverviewStats['activeLabs'] = []
+  const labSlotCount = Math.max(labResearchInt.length, labActiveBool.length, progress.labSpeedUpSpeed.length)
+  for (let i = 0; i < labSlotCount; i++) {
+    const absIdx = Math.floor(labResearchInt[i] ?? -1)
+    const active = Boolean(labActiveBool[i])
+    const speed = Number(progress.labSpeedUpSpeed[i] ?? 1) || 1
+    const speedUpRemSec = Math.max(0, Number(labSpeedUpRemainingSeconds[i] ?? 0) || 0)
+    if (absIdx < 0 && !active && speedUpRemSec <= 0) continue
+    const pct = absIdx >= 0 ? Number(researchPercentComplete[absIdx] ?? 0) || 0 : 0
+    const compMs =
+      absIdx >= 0 && researchCompleteDateRaw[absIdx] !== undefined
+        ? decodeDotNetDateTimeMs(researchCompleteDateRaw[absIdx]).ms
+        : 0
+    activeLabs.push({
+      slot: i,
+      absIdx,
+      active,
+      speed,
+      speedUpRemSec,
+      percentComplete: pct,
+      completeDateMs: compMs,
+    })
+  }
+
+  // Dissonance waves by tier (index 0 = tournament, 1..24 = T1..T24)
+  const dissonanceWaves: SaveOverviewStats['dissonanceWaves'] = {
+    damage: toNumArray(parsedObj.dissonanceDamageBoost),
+    health: toNumArray(parsedObj.dissonanceHealthBoost),
+    coin: toNumArray(parsedObj.dissonanceCoinBoost),
+    ult: toNumArray(parsedObj.dissonanceUltDamageBoost),
+  }
+
+  // Battle Sliders & Target Priority
+  const optNum = (...keys: string[]): number | null => {
+    for (const k of keys) {
+      if (parsedObj[k] !== undefined && parsedObj[k] !== null) {
+        const v = pickLooseNum(parsedObj[k])
+        if (v !== null && Number.isFinite(v)) return v
+      }
+    }
+    return null
+  }
+  const rawWsOrb = optNum('savedWorkshopOrbDistance', 'workshopOrbDistance') ?? 0
+  const rawInnerOrb = optNum('savedInnerOrbDistance', 'innerOrbDistance') ?? 0
+  const battleSliders: SaveOverviewStats['battleSliders'] = {
+    rangeLevelSelected: optNum('rangeLevelSelected'),
+    shockwaveSizeLevelSelected: optNum('shockwaveSizeLevelSelected'),
+    swampRangeLevelSelected: optNum('swampRangeLevelSelected'),
+    workshopOrbDistanceM: rawWsOrb > 0 ? Math.round(rawWsOrb * 1000) / 100 : 0,
+    innerOrbDistanceM: rawInnerOrb > 0 ? Math.round(rawInnerOrb * 1000) / 100 : 0,
+    damageAdjustmentLog: optNum('damageAdjustmentLog'),
+    targetPriority: Math.floor(readEnumOrNum(parsedObj.targetPriority)),
+    targetPriorityList: readListItems(parsedObj.targetPriorityList).map((x) =>
+      Math.floor(readEnumOrNum(x)),
+    ),
+  }
+
+  // Perk Presets
+  const currentPerkPreset = Math.floor(numOf('currentPerkPreset'))
+  const perkPresetsRaw = readListItems(parsedObj.perkPresets)
+  const perkPresets: SaveOverviewStats['perkPresets'] = perkPresetsRaw
+    .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+    .map((p, idx) => {
+      const fSlots = toNumArray(p.firstPerkIndices).filter((x) => x >= 0)
+      const singleF = p.firstPerkIndex !== undefined ? Math.floor(readEnumOrNum(p.firstPerkIndex)) : -1
+      const firstSlots = fSlots.length > 0 ? fSlots : singleF >= 0 ? [singleF] : []
+      const banIds = toNumArray(p.bannedPerkIndices ?? p.bannedPerksIndex).filter((x) => x >= 0)
+      const autoIds = toNumArray(p.autoPickOrder).filter((x) => x >= 0)
+      return {
+        index: idx,
+        name: String(p.presetName ?? '').trim() || `프리셋 ${idx + 1}`,
+        isCurrent: idx === currentPerkPreset,
+        firstSlots,
+        banIds,
+        autoIds,
+      }
+    })
+
+  // Global Presets (v29)
+  const currentGlobalPreset = Math.floor(numOf('currentGlobalPreset'))
+  const globalPresetsRaw = readListItems(parsedObj.globalPresets)
+  const globalPresets: SaveOverviewStats['globalPresets'] = globalPresetsRaw
+    .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+    .map((p, idx) => ({
+      index: idx,
+      name: String(p.presetName ?? '').trim() || `글로벌 ${idx + 1}`,
+      isCurrent: idx === currentGlobalPreset,
+      workshopIdx: Math.floor(readEnumOrNum(p.workshopIndex)),
+      cardsIdx: Math.floor(readEnumOrNum(p.cardsIndex)),
+      botsIdx: Math.floor(readEnumOrNum(p.botsIndex)),
+      modulesIdx: Math.floor(readEnumOrNum(p.modulesIndex)),
+      guardiansIdx: Math.floor(readEnumOrNum(p.guardiansIndex)),
+      perksIdx:
+        p.perksIndex !== undefined && p.perksIndex !== null
+          ? Math.floor(readEnumOrNum(p.perksIndex))
+          : null,
+    }))
 
   // Guardian
   const guardianSlotsUnlocked = Math.max(0, Math.floor(numOf('guardianSlotsUnlocked')))
@@ -1380,6 +1634,16 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
     cardLevel,
     cardMasteryUnlocked,
     cardSlotsUnlocked,
+    cardPresets,
+    modulePresets,
+    guardianPresets,
+    botPresets,
+    workshopPresets,
+    perkPresets,
+    globalPresets,
+    activeLabs,
+    dissonanceWaves,
+    battleSliders,
     guardianSlotsUnlocked,
     guardianChipUnlocked,
     guardianChipSlot,

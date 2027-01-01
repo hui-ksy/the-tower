@@ -159,6 +159,9 @@ function applyParsedSave(parsed: ParsedSaveInfo, toastMsg?: string) {
   rarePity.value = parsed.rarePity ?? 0
   versionNumber.value = parsed.versionNumber
   fiveStarIndexes.value = parsed.fiveStarIndexes
+  if (parsed.gems !== null && parsed.gems >= 20) {
+    budget.value = Math.max(20, Math.min(200000, Math.floor(parsed.gems / 20) * 20))
+  }
 
   // Always accumulate battle history & tournament records into localStorage on every save load
   if (parsed.analytics?.battleHistory?.length) {

@@ -231,6 +231,101 @@ export interface BotSavedState {
   levels: number[]
 }
 
+export interface CardPresetSummary {
+  index: number
+  name: string
+  isCurrent: boolean
+  cardIds: number[]
+}
+
+export interface ModulePresetSummary {
+  index: number
+  name: string
+  isCurrent: boolean
+  primaryGuids: string[]
+  assistGuids: string[]
+}
+
+export interface GuardianPresetSummary {
+  index: number
+  name: string
+  isCurrent: boolean
+  unlocked: boolean
+  slotsUnlocked: number
+  chips: number[]
+}
+
+export interface BotPresetSummary {
+  index: number
+  name: string
+  isCurrent: boolean
+  unlocked: boolean
+  bots: BotSavedState[]
+}
+
+export interface WorkshopPresetSummary {
+  index: number
+  name: string
+  isCurrent: boolean
+  workshopCoinsSpent: number
+  enhCoinsSpent: number
+  attack: number[]
+  defense: number[]
+  utility: number[]
+  enhAttack: number[]
+  enhDefense: number[]
+  enhUtility: number[]
+}
+
+export interface ActiveLabSlotInfo {
+  slot: number
+  absIdx: number
+  active: boolean
+  speed: number
+  speedUpRemSec: number
+  percentComplete: number
+  completeDateMs: number
+}
+
+export interface TierDissonanceWaves {
+  damage: number[]
+  health: number[]
+  coin: number[]
+  ult: number[]
+}
+
+export interface BattleSliderSettings {
+  rangeLevelSelected: number | null
+  shockwaveSizeLevelSelected: number | null
+  swampRangeLevelSelected: number | null
+  workshopOrbDistanceM: number
+  innerOrbDistanceM: number
+  damageAdjustmentLog: number | null
+  targetPriority: number
+  targetPriorityList: number[]
+}
+
+export interface PerkPresetSummary {
+  index: number
+  name: string
+  isCurrent: boolean
+  firstSlots: number[]
+  banIds: number[]
+  autoIds: number[]
+}
+
+export interface GlobalPresetSummary {
+  index: number
+  name: string
+  isCurrent: boolean
+  workshopIdx: number
+  cardsIdx: number
+  botsIdx: number
+  modulesIdx: number
+  guardiansIdx: number
+  perksIdx: number | null
+}
+
 export interface SaveOverviewStats {
   gameStartedDateIso: string | null
   currencies: {
@@ -271,6 +366,16 @@ export interface SaveOverviewStats {
   cardLevel: number[]
   cardMasteryUnlocked: boolean[]
   cardSlotsUnlocked: number
+  cardPresets: CardPresetSummary[]
+  modulePresets: ModulePresetSummary[]
+  guardianPresets: GuardianPresetSummary[]
+  botPresets: BotPresetSummary[]
+  workshopPresets: WorkshopPresetSummary[]
+  perkPresets: PerkPresetSummary[]
+  globalPresets: GlobalPresetSummary[]
+  activeLabs: ActiveLabSlotInfo[]
+  dissonanceWaves: TierDissonanceWaves
+  battleSliders: BattleSliderSettings
   guardianSlotsUnlocked: number
   guardianChipUnlocked: boolean[]
   guardianChipSlot: number[]
