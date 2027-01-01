@@ -831,8 +831,11 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
   const readEnumOrNum = (v: unknown): number => {
     if (v && typeof v === 'object') {
       const o = v as Record<string, unknown>
-      const n = Number(o.value__ ?? o.Value ?? o.value ?? o._value ?? o.m_value ?? 0)
-      return Number.isFinite(n) ? n : 0
+      const inner = o.value__ ?? o.Value ?? o.value ?? o._value ?? o.m_value
+      if (inner !== undefined && inner !== null && inner !== v) {
+        return readEnumOrNum(inner)
+      }
+      return 0
     }
     const n = Number(v ?? 0)
     return Number.isFinite(n) ? n : 0
@@ -1076,6 +1079,8 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
     const cells = Math.max(0, Number(pickLooseNum(it.cellsEarned) ?? 0))
     const rerollShardsVal = Math.max(0, Number(pickLooseNum(it.rerollShardsEarned) ?? 0))
     const isTournament = Boolean(it.isTournament)
+    const rawDis = Math.floor(readEnumOrNum(it.dissonanceType ?? it.DissonanceType ?? it.dissonantType))
+    const dissonanceType = rawDis >= 1 && rawDis <= 4 ? rawDis : 0
     const killedRaw = it.killedBy ?? it.killedByEnemyType
     let killedBy = ''
     if (killedRaw != null) {
@@ -1106,6 +1111,7 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
       cellsPerHour: realTimeSec > 0 ? (cells / realTimeSec) * 3600 : 0,
       rerollShardsPerHour: realTimeSec > 0 ? (rerollShardsVal / realTimeSec) * 3600 : 0,
       isTournament,
+      dissonanceType,
       killedBy,
       source: 'save',
       details: {

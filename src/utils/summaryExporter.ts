@@ -13,6 +13,8 @@ import {
   formatCompactNumber,
   formatDateTime,
   formatDuration,
+  getDissonanceTypeColor,
+  getDissonanceTypeLabel,
   getTournamentLeague,
   getTournamentOutcome,
   getTournamentReward,
@@ -2063,11 +2065,21 @@ function buildBattleBlock(saveInfo: ParsedSaveInfo): SectionBlock {
       recentRuns.forEach((r) => {
         const rx = PAD + 16
         const rw = INNER_W - 32
-        drawRoundRect(ctx, rx, curY, rw, runCardH, 10, '#070b14', 'rgba(148,163,184,0.15)')
+        const isDis = Boolean(r.dissonanceType && r.dissonanceType >= 1 && r.dissonanceType <= 4)
+        drawRoundRect(
+          ctx,
+          rx,
+          curY,
+          rw,
+          runCardH,
+          10,
+          '#070b14',
+          isDis ? `${getDissonanceTypeColor(r.dissonanceType)}77` : 'rgba(148,163,184,0.15)',
+        )
 
         const d = r.details
 
-        // Line 1: Tier, Wave, Time (Real / Game), Date, KilledBy, Note
+        // Line 1: Tier, Wave, Mode (Normal / Dissonance), Time (Real / Game), Date, KilledBy, Note
         ctx.font = `700 12px ${FONT_MONO}`
         ctx.fillStyle = '#c7d2fe'
         ctx.fillText(`T${r.tier}`, rx + 12, curY + 20)
@@ -2075,13 +2087,17 @@ function buildBattleBlock(saveInfo: ParsedSaveInfo): SectionBlock {
         ctx.fillStyle = '#34d399'
         ctx.fillText(`W${r.wave.toLocaleString()}`, rx + 54, curY + 20)
 
+        ctx.font = `700 10.5px ${FONT_SANS}`
+        ctx.fillStyle = isDis ? getDissonanceTypeColor(r.dissonanceType) : '#94a3b8'
+        ctx.fillText(`[${getDissonanceTypeLabel(r.dissonanceType)}]`, rx + 132, curY + 20)
+
         ctx.font = `500 11px ${FONT_MONO}`
         ctx.fillStyle = '#cbd5e1'
         const timeStr =
           r.gameTimeSec > 0
             ? `실제 ${formatDuration(r.realTimeSec)} · 게임 ${formatDuration(r.gameTimeSec)}`
             : `실제 ${formatDuration(r.realTimeSec)}`
-        ctx.fillText(timeStr, rx + 135, curY + 20)
+        ctx.fillText(timeStr, rx + 216, curY + 20)
 
         ctx.font = `500 11px ${FONT_SANS}`
         ctx.fillStyle = '#94a3b8'
@@ -3128,12 +3144,13 @@ export function buildAllInOneSummaryMarkdown(
       }
       lines.push('')
       lines.push(`### 파밍 런 목록`)
-      lines.push(`| 날짜 | 티어 | 웨이브 | 시간 | 코인 (시간당) | 셀 (시간당) | 리롤 파편 | 종료 원인 |`)
-      lines.push(`| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |`)
+      lines.push(`| 날짜 | 티어 | 구분 | 웨이브 | 시간 | 코인 (시간당) | 셀 (시간당) | 리롤 파편 | 종료 원인 |`)
+      lines.push(`| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |`)
       for (const r of runs) {
         const hrs = Math.max(1 / 60, r.realTimeSec / 3600)
+        const modeTxt = getDissonanceTypeLabel(r.dissonanceType)
         lines.push(
-          `| ${r.dateMs ? formatDateTime(r.dateMs) : '-'} | T${r.tier} | W${r.wave.toLocaleString()} | ${formatDuration(r.realTimeSec)} | ${formatCompactNumber(r.coins)} (${formatCompactNumber(r.coins / hrs)}/h) | ${formatCompactNumber(r.cells)} (${formatCompactNumber(r.cells / hrs)}/h) | ${formatCompactNumber(r.rerollShards)} | ${r.killedBy || '-'} |`,
+          `| ${r.dateMs ? formatDateTime(r.dateMs) : '-'} | T${r.tier} | ${modeTxt} | W${r.wave.toLocaleString()} | ${formatDuration(r.realTimeSec)} | ${formatCompactNumber(r.coins)} (${formatCompactNumber(r.coins / hrs)}/h) | ${formatCompactNumber(r.cells)} (${formatCompactNumber(r.cells / hrs)}/h) | ${formatCompactNumber(r.rerollShards)} | ${r.killedBy || '-'} |`,
         )
       }
 
@@ -3164,7 +3181,7 @@ export function buildAllInOneSummaryMarkdown(
           if ((d.deathDefy ?? 0) > 0) combatParts.push(`데스디파이 ${d.deathDefy}회`)
           if ((d.gemsThisRound ?? 0) > 0) combatParts.push(`보석 +${d.gemsThisRound}`)
           lines.push(
-            `- **T${r.tier} W${r.wave.toLocaleString()}** (${r.dateMs ? formatDateTime(r.dateMs) : '-'} · ${formatDuration(r.realTimeSec)})`,
+            `- **T${r.tier} [${getDissonanceTypeLabel(r.dissonanceType)}] W${r.wave.toLocaleString()}** (${r.dateMs ? formatDateTime(r.dateMs) : '-'} · ${formatDuration(r.realTimeSec)})`,
           )
           if (coinParts.length > 0) lines.push(`  - 코인 상세: ${coinParts.join(' · ')}`)
           if (combatParts.length > 0) lines.push(`  - 전투 통계: ${combatParts.join(' · ')}`)

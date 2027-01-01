@@ -203,6 +203,7 @@ export interface BattleHistoryEntry {
   cellsPerHour: number
   rerollShardsPerHour: number
   isTournament: boolean
+  dissonanceType?: number // 0 = 일반, 1 = 공격, 2 = 방어, 3 = 유틸, 4 = 궁무
   killedBy: string
   source: 'save' | 'paste'
   note?: string

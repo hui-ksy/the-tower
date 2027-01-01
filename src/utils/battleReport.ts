@@ -288,6 +288,22 @@ const COMPACT_SUFFIXES: ReadonlyArray<{ value: number; symbol: string }> = [
   { value: 1e3, symbol: 'K' },
 ]
 
+export function getDissonanceTypeLabel(type?: number): string {
+  if (type === 1) return '불협화(공격)'
+  if (type === 2) return '불협화(방어)'
+  if (type === 3) return '불협화(유틸)'
+  if (type === 4) return '불협화(궁무)'
+  return '일반'
+}
+
+export function getDissonanceTypeColor(type?: number): string {
+  if (type === 1) return '#64b5f6'
+  if (type === 2) return '#ef5350'
+  if (type === 3) return '#ffd54f'
+  if (type === 4) return '#66bb6a'
+  return '#94a3b8'
+}
+
 export function formatCompactNumber(n: number): string {
   if (!Number.isFinite(n)) return '-'
   if (n === 0) return '0'

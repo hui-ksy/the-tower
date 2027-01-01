@@ -14,6 +14,7 @@ import {
   formatDateTime,
   formatDuration,
   getBattleStorageBytes,
+  getDissonanceTypeLabel,
   getNextTournamentSchedule,
   getTournamentLeague,
   getTournamentOutcome,
@@ -825,6 +826,14 @@ Killed By Ray"
                 <td>
                   <div class="tier-cell">
                     <span class="tier-pill mono">T{{ run.tier }}</span>
+                    <span
+                      v-if="run.dissonanceType && run.dissonanceType >= 1 && run.dissonanceType <= 4"
+                      class="tag-badge"
+                      :class="`tag-dis-${run.dissonanceType}`"
+                    >
+                      {{ getDissonanceTypeLabel(run.dissonanceType) }}
+                    </span>
+                    <span v-else-if="!run.isTournament" class="tag-badge tag-normal">일반</span>
                     <span v-if="run.isTournament" class="tag-badge tag-tourney">토너먼트</span>
                     <span v-if="run.source === 'paste'" class="tag-badge tag-paste">붙여넣기</span>
                   </div>
@@ -1853,6 +1862,36 @@ Killed By Ray"
   background: rgba(251, 191, 36, 0.16);
   color: #fcd34d;
   border: 1px solid rgba(251, 191, 36, 0.3);
+}
+
+.tag-normal {
+  background: rgba(51, 65, 85, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #94a3b8;
+}
+
+.tag-dis-1 {
+  background: rgba(100, 181, 246, 0.16);
+  border: 1px solid rgba(100, 181, 246, 0.45);
+  color: #90caf9;
+}
+
+.tag-dis-2 {
+  background: rgba(239, 83, 80, 0.16);
+  border: 1px solid rgba(239, 83, 80, 0.45);
+  color: #ef9a9a;
+}
+
+.tag-dis-3 {
+  background: rgba(255, 213, 79, 0.16);
+  border: 1px solid rgba(255, 213, 79, 0.45);
+  color: #ffe082;
+}
+
+.tag-dis-4 {
+  background: rgba(102, 187, 106, 0.16);
+  border: 1px solid rgba(102, 187, 106, 0.45);
+  color: #a5d6a7;
 }
 
 .tag-paste {
