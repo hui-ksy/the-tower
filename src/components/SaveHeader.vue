@@ -11,16 +11,21 @@ defineProps<{
 
 const emit = defineEmits<{
   upload: [file: File]
+  'bulk-import-history': [files: File[]]
   logout: []
   'fetch-remote': []
   'open-remote-settings': []
+  'open-summary-export': []
 }>()
 
 function onFileChange(event: Event) {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (file) {
-    emit('upload', file)
+  const files = input.files ? Array.from(input.files) : []
+  if (files.length > 1) {
+    emit('bulk-import-history', files)
+    input.value = ''
+  } else if (files.length === 1 && files[0]) {
+    emit('upload', files[0])
     input.value = ''
   }
 }
@@ -32,24 +37,6 @@ function onFileChange(event: Event) {
       <div class="header-title-block">
         <div class="title-row">
           <h1 class="app-title">Sy's The Tower Page</h1>
-          <span
-            class="status-pill"
-            :class="saveInfo?.hasRealRngState ? 'status-pill-ok' : 'status-pill-idle'"
-          >
-            {{
-              saveInfo
-                ? saveInfo.hasRealRngState
-                  ? 'playerInfo.dat 연동됨'
-                  : `세이브 로드됨 (${saveInfo.method})`
-                : '세이브 미연동'
-            }}
-          </span>
-          <span
-            class="status-pill"
-            :class="isAuthenticated ? 'status-pill-auth' : 'status-pill-locked'"
-          >
-            {{ isAuthenticated ? '인증됨' : '잠금됨' }}
-          </span>
           <span v-if="lastSyncedAt" class="status-pill status-pill-sync">
             서버 동기화 {{ lastSyncedAt }}
           </span>
@@ -57,6 +44,15 @@ function onFileChange(event: Event) {
       </div>
 
       <div class="header-actions">
+        <button
+          v-if="isAuthenticated && saveInfo"
+          type="button"
+          class="auth-btn auth-btn-export"
+          title="모든 섹션을 한 장의 PNG 이미지로 내보내기"
+          @click="emit('open-summary-export')"
+        >
+          한 장 모아보기
+        </button>
         <button
           v-if="isAuthenticated"
           type="button"
@@ -90,7 +86,12 @@ function onFileChange(event: Event) {
           <span class="token-dot" :class="hasRemoteToken ? 'token-dot-on' : 'token-dot-off'"></span>
           서버 설정
         </button>
-        <label v-if="isAuthenticated && saveInfo" for="file-upload" class="upload-btn">
+        <label
+          v-if="isAuthenticated && saveInfo"
+          for="file-upload"
+          class="upload-btn"
+          title="1개 선택: 세이브 불러오기 · 여러 개 선택: 전투/토너먼트 기록만 로컬스토리지에 일괄 누적"
+        >
           <svg class="icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path
               stroke-linecap="round"
@@ -111,6 +112,7 @@ function onFileChange(event: Event) {
         <input
           id="file-upload"
           type="file"
+          multiple
           accept=".dat,.bin,.json,.txt"
           class="hidden-input"
           :disabled="!isAuthenticated"
@@ -242,6 +244,17 @@ function onFileChange(event: Event) {
 .auth-btn-settings:hover {
   background: rgba(51, 65, 85, 0.9);
   color: #ffffff;
+}
+
+.auth-btn-export {
+  background: rgba(168, 85, 247, 0.16);
+  color: #e9d5ff;
+  border: 1px solid rgba(192, 132, 252, 0.4);
+}
+
+.auth-btn-export:hover {
+  background: rgba(168, 85, 247, 0.28);
+  color: #f3e8ff;
 }
 
 .remote-btn {

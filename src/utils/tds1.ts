@@ -1,10 +1,16 @@
 import type {
+  BattleHistoryEntry,
+  BotId,
+  BotSavedState,
   ModuleEquippedRole,
   ParsedSaveInfo,
+  SaveAnalyticsData,
   SavedModuleItem,
+  SaveOverviewStats,
   SaveProgressData,
   SaveRerollData,
   SlotId,
+  TournamentRecordEntry,
 } from '@/types/module'
 import { slotByInfoIndex } from '@/data/modules'
 import {
@@ -1006,6 +1012,404 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
     isV30,
   }
 
+  // --- Analytics: Battle History, Tournament Records, Bots, Cards, Assist Efficiency ---
+  const decodeDotNetDateTimeMs = (raw: unknown): { ms: number; iso: string | null } => {
+    if (raw == null) return { ms: 0, iso: null }
+    try {
+      const b = typeof raw === 'bigint' ? raw : BigInt(String(raw))
+      const ticks = b & ((1n << 62n) - 1n)
+      if (ticks <= 0n) return { ms: 0, iso: null }
+      const unixTicks = ticks - 621355968000000000n
+      let ms = Number(unixTicks / 10000n)
+      if (!Number.isFinite(ms) || ms <= 0) return { ms: 0, iso: null }
+      const kind = Number(BigInt.asUintN(64, b) >> 62n)
+      if (kind === 2) {
+        const offMin = new Date(ms).getTimezoneOffset()
+        if (Number.isFinite(offMin)) ms += offMin * 60000
+      }
+      return { ms, iso: new Date(ms).toISOString() }
+    } catch {
+      return { ms: 0, iso: null }
+    }
+  }
+
+  const ENEMY_TYPE_KO: Record<number, string> = {
+    0: '기본',
+    1: '빠름',
+    2: '탱크',
+    3: '보스',
+    4: '원거리',
+    5: '수호자',
+    6: '흡혈귀',
+    7: '분열체',
+    8: '분열체',
+    9: '광선',
+    10: '파괴자',
+    11: '지휘관',
+    12: '과충전',
+  }
+
+  const rawBattleItems = readListItems(parsedObj.battleHistory ?? parsedObj.BattleHistory)
+  const battleHistory: BattleHistoryEntry[] = []
+  for (const rawEntry of rawBattleItems) {
+    if (!rawEntry || typeof rawEntry !== 'object') continue
+    const it = rawEntry as Record<string, unknown>
+    if (it.battleDate === undefined && it.wave === undefined) continue
+    const { ms: dateMs, iso: dateIso } = decodeDotNetDateTimeMs(it.battleDate)
+    const tier = Math.max(0, Math.floor(Number(it.tier ?? 0) || 0))
+    const wave = Math.max(0, Math.floor(Number(it.wave ?? 0) || 0))
+    if (wave <= 0 && tier <= 0) continue
+    const realTimeSec = Math.max(0, Number(it.realTime ?? 0) || 0)
+    const gameTimeSec = Math.max(0, Number(it.gameTime ?? 0) || 0)
+    const coins = Math.max(0, Number(pickLooseNum(it.coinsEarned) ?? 0))
+    const cells = Math.max(0, Number(pickLooseNum(it.cellsEarned) ?? 0))
+    const rerollShardsVal = Math.max(0, Number(pickLooseNum(it.rerollShardsEarned) ?? 0))
+    const isTournament = Boolean(it.isTournament)
+    const killedRaw = it.killedBy ?? it.killedByEnemyType
+    let killedBy = ''
+    if (killedRaw != null) {
+      const kNum = readEnumOrNum(killedRaw)
+      if (kNum !== 99 && ENEMY_TYPE_KO[kNum]) killedBy = ENEMY_TYPE_KO[kNum]!
+    }
+    const numField = (...ks: string[]): number => {
+      for (const k of ks) {
+        if (it[k] !== undefined && it[k] !== null) {
+          const v = pickLooseNum(it[k])
+          if (v !== null && Number.isFinite(v)) return Math.max(0, v)
+        }
+      }
+      return 0
+    }
+    battleHistory.push({
+      id: `save_${dateMs}_${tier}_${wave}_${isTournament ? 1 : 0}`,
+      dateMs,
+      dateIso,
+      tier,
+      wave,
+      realTimeSec,
+      gameTimeSec,
+      coins,
+      cells,
+      rerollShards: rerollShardsVal,
+      coinsPerHour: realTimeSec > 0 ? (coins / realTimeSec) * 3600 : 0,
+      cellsPerHour: realTimeSec > 0 ? (cells / realTimeSec) * 3600 : 0,
+      rerollShardsPerHour: realTimeSec > 0 ? (rerollShardsVal / realTimeSec) * 3600 : 0,
+      isTournament,
+      killedBy,
+      source: 'save',
+      details: {
+        highestCpm: numField('highestCoinsPerMinute'),
+        damageDealt: numField('damageDealt'),
+        totalEnemies: Math.floor(numField('totalEnemies')),
+        totalElites: Math.floor(numField('totalElites')),
+        totalBoss: Math.floor(numField('totalBoss')),
+        wavesSkipped: Math.floor(numField('wavesSkipped')),
+        attackLevelSkips: Math.floor(numField('attackLevelSkips', 'enemyAttackLevelSkip')),
+        healthLevelSkips: Math.floor(numField('healthLevelSkips', 'enemyHealthLevelSkip')),
+        deathDefy: Math.floor(numField('deathDefy')),
+        gemsThisRound: Math.floor(numField('gemsThisRound') + numField('adGemsThisRound')),
+        coinsGoldenTower: numField('coinsFromGoldenTower') + numField('coinsFromGoldenTowerPlus'),
+        coinsBlackHole: numField('coinsFromBlackHole'),
+        coinsDeathWave: numField('coinsFromDeathWave'),
+        coinsSpotlight: numField('coinsFromSpotlight'),
+        coinsGoldenBot: numField('goldenBotCoinsEarned'),
+        coinsCriticalCoin: numField('coinsFromCriticalCoin'),
+        coinsWaveSkip: numField('coinsFromWaveSkip'),
+      },
+    })
+  }
+  battleHistory.sort((a, b) => b.dateMs - a.dateMs || b.wave - a.wave)
+
+  // Tournament records + cross-reference with battleHistory
+  const TOURNAMENT_TIER_TO_LEAGUE: Record<number, number> = {
+    1: 0,
+    3: 1,
+    5: 2,
+    8: 3,
+    12: 4,
+    17: 5,
+    23: 6,
+  }
+  const battleTourneyWavesByDay = new Map<number, Map<number, number>>()
+  for (const b of battleHistory) {
+    if (!b.isTournament || !(b.dateMs > 0) || !(b.wave > 0)) continue
+    const league = TOURNAMENT_TIER_TO_LEAGUE[b.tier]
+    if (league === undefined) continue
+    const day = Math.floor(b.dateMs / 86400000)
+    let byLeague = battleTourneyWavesByDay.get(day)
+    if (!byLeague) {
+      byLeague = new Map()
+      battleTourneyWavesByDay.set(day, byLeague)
+    }
+    byLeague.set(league, Math.max(byLeague.get(league) ?? 0, b.wave))
+  }
+
+  const rawTourneyItems = readListItems(parsedObj.tournamentRecords ?? parsedObj.TournamentRecords)
+  const tournamentRecords: TournamentRecordEntry[] = []
+  for (const rawItem of rawTourneyItems) {
+    if (!rawItem || typeof rawItem !== 'object') continue
+    const it = rawItem as Record<string, unknown>
+    const tournamentNumber = Math.floor(Number(it.tournamentNumber ?? 0) || 0)
+    const leagueId = Math.floor(readEnumOrNum(it.leagueID))
+    let wave = Math.max(0, Math.floor(Number(it.wave ?? 0) || 0))
+    const rankNum = Math.floor(Number(it.rank ?? 0) || 0)
+    const rank = rankNum > 0 ? rankNum : null
+    const { ms: dateMs, iso: dateIso } = decodeDotNetDateTimeMs(it.date)
+    if (!(tournamentNumber > 0 || dateMs > 0) || !(wave > 0 || rank !== null || leagueId > 0)) continue
+    let fromBattleHistory = false
+    if (rank === null && dateMs > 0) {
+      const dayWave = battleTourneyWavesByDay.get(Math.floor(dateMs / 86400000))?.get(leagueId)
+      if (dayWave && dayWave > wave) {
+        wave = dayWave
+        fromBattleHistory = true
+      }
+    }
+    tournamentRecords.push({
+      id: `tourney_${tournamentNumber}_${leagueId}_${dateMs}`,
+      tournamentNumber,
+      leagueId,
+      wave,
+      rank,
+      dateMs,
+      dateIso,
+      fromBattleHistory,
+    })
+  }
+  tournamentRecords.sort((a, b) => b.dateMs - a.dateMs || b.tournamentNumber - a.tournamentNumber)
+
+  // Per-tier highest wave
+  const rawHighestWaves = toNumArray(parsedObj.highestWaveThisTier)
+  const startIdx =
+    rawHighestWaves.length > 2 &&
+    (rawHighestWaves[0] ?? 0) === 0 &&
+    (rawHighestWaves[1] ?? 0) > 0
+      ? 1
+      : 0
+  const highestWaveByTier: number[] = []
+  for (let t = 1; t <= 24; t++) {
+    highestWaveByTier.push(Math.max(0, Math.floor(rawHighestWaves[startIdx + (t - 1)] ?? 0)))
+  }
+
+  // Bots
+  const currentBotPreset = Math.max(0, Math.floor(Number(parsedObj.currentBotPreset ?? 0) || 0))
+  const BOT_KEYS: { id: BotId; name: string; key: string }[] = [
+    { id: 'golden', name: '황금 봇', key: 'goldenBotPresets' },
+    { id: 'amplify', name: '증폭 봇', key: 'amplifyBotPresets' },
+    { id: 'thunder', name: '천둥 봇', key: 'thunderBotPresets' },
+    { id: 'flame', name: '화염 봇', key: 'flameBotPresets' },
+    { id: 'bot', name: '봇봇', key: 'botBotPresets' },
+  ]
+  const bots: BotSavedState[] = BOT_KEYS.map(({ id, name, key }) => {
+    const rawList = readListItems(parsedObj[key])
+    const presetRaw = rawList[currentBotPreset] ?? rawList[0]
+    let presetObj: Record<string, unknown> | null = null
+    if (typeof presetRaw === 'string') {
+      try {
+        presetObj = JSON.parse(presetRaw) as Record<string, unknown>
+      } catch {
+        presetObj = null
+      }
+    } else if (presetRaw && typeof presetRaw === 'object') {
+      presetObj = presetRaw as Record<string, unknown>
+    }
+    const unlocked = Boolean(presetObj?.unlocked)
+    const active = Boolean(presetObj?.active ?? unlocked)
+    const levels = toNumArray(presetObj?.selectedLevels ?? presetObj?.levels)
+    return { id, name, unlocked, active, levels }
+  })
+
+  // Cards (Recovery Package = 23, Wave Accelerator = 31)
+  const cardUnlocked = toBoolArray(parsedObj.cardUnlocked ?? parsedObj.CardUnlocked)
+  const cardLevel = toNumArray(parsedObj.cardLevel ?? parsedObj.CardLevel)
+  const getOwnedCardLevel = (cardId: number): number => {
+    if (cardUnlocked.length > cardId && !cardUnlocked[cardId]) return 0
+    return Math.max(0, Math.min(7, Math.floor(cardLevel[cardId] ?? 0)))
+  }
+  const recoveryPackageCardLevel = getOwnedCardLevel(23)
+  const waveAcceleratorCardLevel = getOwnedCardLevel(31)
+
+  // Assist substat efficiency % per slot
+  const assistSubstatEffPct: Record<SlotId, number> = {
+    cannon: 0,
+    armor: 0,
+    generator: 0,
+    core: 0,
+  }
+  const SLOT_BY_IDX: SlotId[] = ['cannon', 'armor', 'generator', 'core']
+  assistList.forEach((slotObj, idx) => {
+    const slotId = SLOT_BY_IDX[idx]
+    if (!slotId || !slotObj || typeof slotObj !== 'object') return
+    const s = slotObj as Record<string, unknown>
+    const subLv = Math.max(0, Math.floor(Number(s.substatEfficiencyLevel ?? 0) || 0))
+    assistSubstatEffPct[slotId] = Math.min(100, subLv)
+  })
+
+  const uwOn = toBoolArray(parsedObj.ultimateWeaponOn ?? parsedObj.UltimateWeaponOn)
+
+  // --- Full Overview Stats (matching reference.html 모아보기) ---
+  const numOf = (...keys: string[]): number => {
+    for (const k of keys) {
+      if (parsedObj[k] !== undefined && parsedObj[k] !== null) {
+        const v = pickLooseNum(parsedObj[k])
+        if (v !== null && Number.isFinite(v)) return v
+      }
+    }
+    return 0
+  }
+
+  const rawHighestCoins = toNumArray(parsedObj.highestCoinsEarnedThisTier)
+  const rawHighestCells = toNumArray(parsedObj.highestCellsEarnedThisTier)
+  const rawRoundsByTier = toNumArray(parsedObj.roundsStartedThisTier)
+  const highestCoinsByTier: number[] = []
+  const highestCellsByTier: number[] = []
+  const roundsByTier: number[] = []
+  for (let t = 1; t <= 24; t++) {
+    const idx = startIdx + (t - 1)
+    highestCoinsByTier.push(Math.max(0, Number(rawHighestCoins[idx] ?? 0) || 0))
+    highestCellsByTier.push(Math.max(0, Number(rawHighestCells[idx] ?? 0) || 0))
+    roundsByTier.push(Math.max(0, Math.floor(Number(rawRoundsByTier[idx] ?? 0) || 0)))
+  }
+
+  const cardMasteryUnlocked = toBoolArray(parsedObj.cardMasteryUnlocked)
+  const cardSlotsUnlocked = Math.max(0, Math.floor(numOf('slotsUnlocked')))
+
+  // Guardian
+  const guardianSlotsUnlocked = Math.max(0, Math.floor(numOf('guardianSlotsUnlocked')))
+  const guardianChipUnlocked = toBoolArray(parsedObj.guardianChipUnlocked)
+  const guardianChipSlot = readListItems(parsedObj.guardianChipSlot).map((x) => readEnumOrNum(x))
+  const guardianChipLevel = toNumArray(parsedObj.guardianChipLevel)
+
+  // Perks
+  const rawFirstPerks = toNumArray(parsedObj.firstPerkIndices)
+  const singleFirstPerk = Math.floor(numOf('firstPerkIndex'))
+  const perkFirstIndices =
+    rawFirstPerks.length > 0
+      ? rawFirstPerks.filter((x) => x >= 0)
+      : singleFirstPerk >= 0 && parsedObj.firstPerkIndex !== undefined
+        ? [singleFirstPerk]
+        : []
+  const perkBannedIndices = toNumArray(parsedObj.bannedPerksIndex).filter((x) => x >= 0)
+  const perkAutoPickOrder = toNumArray(parsedObj.autoPickOrder).filter((x) => x >= 0)
+
+  // Relics
+  const relicsRaw = toNumArray(parsedObj.relicsUnlocked)
+  const relicsOwnedCount = relicsRaw.filter((v) => v > 0).length
+  const relicsTotalCount = relicsRaw.length
+
+  // Vault (v29 + legacy)
+  const vaultObj = parsedObj.vault as Record<string, unknown> | null | undefined
+  let vaultIsV29 = false
+  let vaultV29GroupsCount = 0
+  const vaultV29Upgrades: Array<{ id: number; level: number }> = []
+  if (vaultObj && typeof vaultObj === 'object') {
+    vaultIsV29 = true
+    const gField = vaultObj['<UnlockedGroups>k__BackingField'] as Record<string, unknown> | undefined
+    const gEls = readListItems(gField?.Elements ?? gField?.elements ?? gField)
+    vaultV29GroupsCount = gEls.length
+    const uField = vaultObj['<UpgradesLevel>k__BackingField'] as Record<string, unknown> | undefined
+    const kvPairs = readListItems(uField?.KeyValuePairs ?? uField?.keyValuePairs)
+    if (kvPairs.length > 0) {
+      for (const pair of kvPairs) {
+        if (!pair || typeof pair !== 'object') continue
+        const p = pair as Record<string, unknown>
+        const id = readEnumOrNum(p.key ?? p.Key)
+        const level = Math.floor(Number(p.value ?? p.Value ?? 0) || 0)
+        if (id > 0 && level > 0) vaultV29Upgrades.push({ id, level })
+      }
+    } else if (uField) {
+      const ks = readListItems(uField.Keys ?? uField.keys)
+      const vs = toNumArray(uField.Values ?? uField.values)
+      for (let i = 0; i < ks.length; i++) {
+        const id = readEnumOrNum(ks[i])
+        const level = Math.floor(Number(vs[i] ?? 0) || 0)
+        if (id > 0 && level > 0) vaultV29Upgrades.push({ id, level })
+      }
+    }
+  }
+  const vaultPowerUnlocked = toBoolArray(parsedObj.powerNodesUnlocked)
+  const vaultPowerLevels = toNumArray(parsedObj.powerNodesLevel)
+
+  const rerollLifetimeRaw = numOf('moduleRerollCurrencyLifetime_v2', 'moduleRerollCurrencyLifetime')
+  const rerollLifetimeFallback =
+    rerollLifetimeRaw > 0
+      ? rerollLifetimeRaw
+      : battleHistory.reduce((s, b) => s + b.rerollShards, 0)
+
+  const overview: SaveOverviewStats = {
+    gameStartedDateIso: decodeDotNetDateTimeMs(parsedObj.gameStartedDate).iso,
+    currencies: {
+      coinsCur: numOf('coins', 'Coins'),
+      coinsTotal: numOf('totalCoinsEarned'),
+      gemsCur: numOf('gems', 'Gems'),
+      gemsTotal: numOf('totalGemsEarned') + numOf('totalGemsBought'),
+      stonesCur: numOf('stones', 'Stones'),
+      stonesTotal: numOf('totalStonesEarned') + numOf('totalStonesBought'),
+      cellsCur: numOf('cells', 'Cells'),
+      cellsTotal: numOf('totalCellsEarned_v2', 'totalCellsEarned'),
+      keysCur: numOf('keys'),
+      keysTotal: numOf('totalKeysEarned'),
+      keysSpent: numOf('totalKeysSpent'),
+      medalsCur: numOf('medals'),
+      medalsTotal: numOf('totalMedalsEarned'),
+      tokensCur: numOf('tokens'),
+      tokensTotal: numOf('totalTokensEarned'),
+      bitsCur: numOf('bits'),
+      bitsTotal: numOf('totalBitsEarned'),
+      rerollCur: rerollShards,
+      rerollTotal: rerollLifetimeFallback,
+    },
+    lifetime: {
+      totalWavesCompleted: Math.floor(numOf('totalWavesCompleted')),
+      totalEnemiesDestroyed: Math.floor(numOf('totalEnemiesDestroyed')),
+      totalWavesSkipped: Math.floor(numOf('totalWavesSkipped')),
+      researchesComplete: Math.floor(numOf('researchesComplete')),
+      totalFreeUpgrades: Math.floor(
+        numOf('totalFreeAttackUpgrades') +
+          numOf('totalFreeDefenseUpgrades') +
+          numOf('totalFreeUtilityUpgrades'),
+      ),
+      totalCoinsSpentWorkshop: numOf('totalCoinsSpentWorkshop'),
+      totalCoinsSpentResearch: numOf('totalCoinsSpentOnResearch'),
+      totalDamageDealt: numOf('totalDamageDealt', 'damageDealtThisRound'),
+    },
+    highestCoinsByTier,
+    highestCellsByTier,
+    roundsByTier,
+    cardUnlocked,
+    cardLevel,
+    cardMasteryUnlocked,
+    cardSlotsUnlocked,
+    guardianSlotsUnlocked,
+    guardianChipUnlocked,
+    guardianChipSlot,
+    guardianChipLevel,
+    perkFirstIndices,
+    perkBannedIndices,
+    perkAutoPickOrder,
+    relicsUnlocked: relicsRaw,
+    relicsOwnedCount,
+    relicsTotalCount,
+    vaultIsV29,
+    vaultV29GroupsCount,
+    vaultV29Upgrades,
+    vaultHarmonyUnlocked: harmonyUnlocked,
+    vaultPowerUnlocked,
+    vaultPowerLevels,
+  }
+
+  const analytics: SaveAnalyticsData = {
+    battleHistory,
+    tournamentRecords,
+    highestWaveByTier,
+    bots,
+    currentBotPreset,
+    uwOn,
+    recoveryPackageCardLevel,
+    waveAcceleratorCardLevel,
+    assistSubstatEffPct,
+    overview,
+  }
+
   const summaryText =
     `파싱 방식: ${method} · 전체 키 ${Object.keys(parsedObj).length}개\n` +
     (hasRealRngState ? `실제 moduleRandom 상태(s0~s3) 및 천장(${pity ?? 0}) 자동 적용됨\n` : '') +
@@ -1025,6 +1429,7 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
     fiveStarIndexes,
     progress,
     reroll,
+    analytics,
     summaryText,
   }
 }

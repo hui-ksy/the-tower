@@ -10,6 +10,9 @@ const MAX_BUDGET = 200000
 const props = defineProps<{
   budget: number
   optMode: OptMode
+  bannerView?: 'standard' | 'pickup'
+  hasPickupBanner?: boolean
+  bannerLabel?: string
   result: OptimizationResult
   selectedModules: Set<string>
   saveGems: number | null
@@ -18,8 +21,15 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:budget': [value: number]
   'update:optMode': [value: OptMode]
+  'update:bannerView': [value: 'standard' | 'pickup']
   copySchedule: [text: string]
 }>()
+
+const isPickupActive = computed(() => Boolean(props.hasPickupBanner) && props.bannerView === 'pickup')
+
+function setBannerView(view: 'standard' | 'pickup') {
+  emit('update:bannerView', view)
+}
 
 const budgetDraft = ref(String(props.budget))
 
@@ -82,8 +92,9 @@ function setMode(mode: OptMode) {
 
 function buildScheduleText(): string {
   const res = props.result
+  const bannerTag = isPickupActive.value ? (props.bannerLabel ?? '픽업 배너') : '표준 배너'
   const lines = [
-    `[더 타워 모듈 최적 경로] 목표 ${res.targetCount}개 / 전체 ${res.epicCount}개 / ${res.bestGems}보석(${res.bestPulls}뽑)`,
+    `[더 타워 모듈 최적 경로 · ${bannerTag}] 목표 ${res.targetCount}개 / 전체 ${res.epicCount}개 / ${res.bestGems}보석(${res.bestPulls}뽑)`,
     ...phases.value.map((p, idx) => {
       const count = p.items.length
       const range =
@@ -107,6 +118,10 @@ function buildScheduleText(): string {
         <h2 class="section-title">
           전략 최적화
           <span class="title-badge">방어구 3종 금지 ON/OFF</span>
+          <span v-if="isPickupActive" class="title-badge title-badge-pickup">
+            {{ bannerLabel }}
+          </span>
+          <span v-else class="title-badge title-badge-std">표준 배너</span>
         </h2>
         <p class="section-sub">
           예산 내에서 매 회차 <strong class="text-light">금지 해제 / 방어구 3종 금지(체력 재생·방어 %·절대 방어)</strong>
@@ -142,6 +157,30 @@ function buildScheduleText(): string {
             @keyup.enter="commitBudget"
           />
           <span class="field-hint">최대 200,000보석 (10,000뽑)</span>
+        </div>
+        <div v-if="hasPickupBanner" class="field">
+          <span class="field-label">적용 배너</span>
+          <div class="mode-toggle" role="group" aria-label="최적화 적용 배너">
+            <button
+              type="button"
+              class="mode-toggle-btn"
+              :class="{ active: !isPickupActive }"
+              @click="setBannerView('standard')"
+            >
+              표준 배너
+            </button>
+            <button
+              type="button"
+              class="mode-toggle-btn"
+              :class="{ 'active-pickup': isPickupActive }"
+              @click="setBannerView('pickup')"
+            >
+              픽업 배너
+            </button>
+          </div>
+          <span class="field-hint">
+            {{ isPickupActive ? bannerLabel : '표준 배너 확률 기준 탐색' }}
+          </span>
         </div>
         <div class="field">
           <span class="field-label">최적화 우선순위</span>
@@ -350,6 +389,18 @@ function buildScheduleText(): string {
   color: #a5b4fc;
 }
 
+.title-badge-pickup {
+  background: rgba(168, 85, 247, 0.2);
+  border-color: rgba(192, 132, 252, 0.45);
+  color: #e9d5ff;
+}
+
+.title-badge-std {
+  background: rgba(30, 41, 59, 0.85);
+  border-color: rgba(100, 116, 139, 0.35);
+  color: #cbd5e1;
+}
+
 .section-sub {
   margin: 6px 0 0;
   font-size: 12px;
@@ -429,6 +480,12 @@ function buildScheduleText(): string {
   background: #4f46e5;
   color: #ffffff;
   box-shadow: 0 4px 12px -4px rgba(79, 70, 229, 0.8);
+}
+
+.mode-toggle-btn.active-pickup {
+  background: rgba(168, 85, 247, 0.3);
+  color: #f3e8ff;
+  box-shadow: 0 4px 12px -4px rgba(168, 85, 247, 0.6);
 }
 
 .save-gem-btn {

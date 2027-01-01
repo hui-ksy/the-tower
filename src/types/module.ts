@@ -160,6 +160,140 @@ export interface SaveRerollData {
   isV30: boolean
 }
 
+export interface BattleRunDetails {
+  highestCpm?: number
+  damageDealt?: number
+  totalEnemies?: number
+  totalElites?: number
+  totalBoss?: number
+  wavesSkipped?: number
+  attackLevelSkips?: number
+  healthLevelSkips?: number
+  deathDefy?: number
+  gemsThisRound?: number
+  coinsGoldenTower?: number
+  coinsBlackHole?: number
+  coinsDeathWave?: number
+  coinsSpotlight?: number
+  coinsGoldenBot?: number
+  coinsCriticalCoin?: number
+  coinsWaveSkip?: number
+}
+
+export interface BattleHistoryEntry {
+  id: string
+  dateMs: number
+  dateIso: string | null
+  tier: number
+  wave: number
+  realTimeSec: number
+  gameTimeSec: number
+  coins: number
+  cells: number
+  rerollShards: number
+  coinsPerHour: number
+  cellsPerHour: number
+  rerollShardsPerHour: number
+  isTournament: boolean
+  killedBy: string
+  source: 'save' | 'paste'
+  note?: string
+  details?: BattleRunDetails
+}
+
+export interface TournamentRecordEntry {
+  id: string
+  tournamentNumber: number
+  leagueId: number
+  wave: number
+  rank: number | null
+  dateMs: number
+  dateIso: string | null
+  fromBattleHistory?: boolean
+  note?: string
+}
+
+export type BotId = 'golden' | 'amplify' | 'thunder' | 'flame' | 'bot'
+
+export interface BotSavedState {
+  id: BotId
+  name: string
+  unlocked: boolean
+  active: boolean
+  levels: number[]
+}
+
+export interface SaveOverviewStats {
+  gameStartedDateIso: string | null
+  currencies: {
+    coinsCur: number
+    coinsTotal: number
+    gemsCur: number
+    gemsTotal: number
+    stonesCur: number
+    stonesTotal: number
+    cellsCur: number
+    cellsTotal: number
+    keysCur: number
+    keysTotal: number
+    keysSpent: number
+    medalsCur: number
+    medalsTotal: number
+    tokensCur: number
+    tokensTotal: number
+    bitsCur: number
+    bitsTotal: number
+    rerollCur: number
+    rerollTotal: number
+  }
+  lifetime: {
+    totalWavesCompleted: number
+    totalEnemiesDestroyed: number
+    totalWavesSkipped: number
+    researchesComplete: number
+    totalFreeUpgrades: number
+    totalCoinsSpentWorkshop: number
+    totalCoinsSpentResearch: number
+    totalDamageDealt: number
+  }
+  highestCoinsByTier: number[]
+  highestCellsByTier: number[]
+  roundsByTier: number[]
+  cardUnlocked: boolean[]
+  cardLevel: number[]
+  cardMasteryUnlocked: boolean[]
+  cardSlotsUnlocked: number
+  guardianSlotsUnlocked: number
+  guardianChipUnlocked: boolean[]
+  guardianChipSlot: number[]
+  guardianChipLevel: number[]
+  perkFirstIndices: number[]
+  perkBannedIndices: number[]
+  perkAutoPickOrder: number[]
+  relicsUnlocked: number[]
+  relicsOwnedCount: number
+  relicsTotalCount: number
+  vaultIsV29: boolean
+  vaultV29GroupsCount: number
+  vaultV29Upgrades: Array<{ id: number; level: number }>
+  vaultHarmonyUnlocked: boolean[]
+  vaultPowerUnlocked: boolean[]
+  vaultPowerLevels: number[]
+}
+
+export interface SaveAnalyticsData {
+  battleHistory: BattleHistoryEntry[]
+  tournamentRecords: TournamentRecordEntry[]
+  highestWaveByTier: number[]
+  bots: BotSavedState[]
+  currentBotPreset: number
+  uwOn: boolean[]
+  recoveryPackageCardLevel: number
+  waveAcceleratorCardLevel: number
+  assistSubstatEffPct: Record<SlotId, number>
+  overview: SaveOverviewStats
+}
+
 export interface ParsedSaveInfo {
   fileName: string
   fileSize: number
@@ -174,6 +308,7 @@ export interface ParsedSaveInfo {
   fiveStarIndexes: number[]
   progress: SaveProgressData
   reroll: SaveRerollData
+  analytics: SaveAnalyticsData
   summaryText: string
 }
 

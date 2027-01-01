@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import BaselinePanel from '@/components/BaselinePanel.vue'
+import BattleTournamentPanel from '@/components/BattleTournamentPanel.vue'
 import ModuleRerollPanel from '@/components/ModuleRerollPanel.vue'
 import ModuleSelector from '@/components/ModuleSelector.vue'
 import OptimizerPanel from '@/components/OptimizerPanel.vue'
 import ReachabilityPanel from '@/components/ReachabilityPanel.vue'
 import RemoteSaveModal from '@/components/RemoteSaveModal.vue'
 import SaveHeader from '@/components/SaveHeader.vue'
+import SummaryExportModal from '@/components/SummaryExportModal.vue'
 import UpdateVerifierPanel from '@/components/UpdateVerifierPanel.vue'
 import UpgradeRoiPanel from '@/components/UpgradeRoiPanel.vue'
+import UwInfinityTimelinePanel from '@/components/UwInfinityTimelinePanel.vue'
 import type { OptMode, ParsedSaveInfo, PullRuleOverrides, ToastMessage } from '@/types/module'
 import {
   clearAuthSession,
@@ -16,6 +19,7 @@ import {
   isStoredSessionValid,
   verifyAndSavePasscode,
 } from '@/utils/auth'
+import { mergeBattleHistory, mergeTournamentRecords } from '@/utils/battleReport'
 import {
   computeBaseline,
   getAllEpicModules,
@@ -35,7 +39,7 @@ import {
 } from '@/utils/remoteSave'
 import { parseSaveFile } from '@/utils/tds1'
 
-const activeTab = ref<'module' | 'reroll' | 'upgrade'>('module')
+const activeTab = ref<'module' | 'reroll' | 'timeline' | 'battle' | 'upgrade'>('module')
 const isAuthenticated = ref(false)
 const passcodeConfigured = isPasscodeConfigured()
 const passcodeInput = ref('')
@@ -48,6 +52,7 @@ const versionNumber = ref<number | null>(null)
 const fiveStarIndexes = ref<number[]>([])
 const baselineBanOn = ref(false)
 const baselineBanner = ref<'standard' | 'pickup'>('standard')
+const optBanner = ref<'standard' | 'pickup'>('standard')
 const budget = ref(6000)
 const optMode = ref<OptMode>('target_first')
 const selectedModules = ref<Set<string>>(new Set())
@@ -56,8 +61,10 @@ const ruleOverrides = ref<PullRuleOverrides>(loadRuleOverrides())
 const remoteConfig = ref<RemoteSaveConfig>(loadRemoteSaveConfig())
 const isFetchingRemote = ref(false)
 const showRemoteModal = ref(false)
+const showSummaryExportModal = ref(false)
 const remoteModalError = ref('')
 const lastSyncedAt = ref<string | null>(null)
+const historyRevision = ref(0)
 const isDragging = ref(false)
 const toasts = ref<ToastMessage[]>([])
 
@@ -105,8 +112,10 @@ function handleRuleOverridesUpdate(next: PullRuleOverrides) {
   const nextHasPickup = next.featuredIndexes.length > 0 && next.featuredPct > 0
   if (!nextHasPickup) {
     baselineBanner.value = 'standard'
+    optBanner.value = 'standard'
   } else if (!prevHadPickup && nextHasPickup) {
     baselineBanner.value = 'pickup'
+    optBanner.value = 'pickup'
   }
   const validIds = new Set(getAllEpicModules(next).map((m) => m.id))
   const pruned = new Set(Array.from(selectedModules.value).filter((id) => validIds.has(id)))
@@ -122,6 +131,16 @@ function applyParsedSave(parsed: ParsedSaveInfo, toastMsg?: string) {
   rarePity.value = parsed.rarePity ?? 0
   versionNumber.value = parsed.versionNumber
   fiveStarIndexes.value = parsed.fiveStarIndexes
+
+  // Always accumulate battle history & tournament records into localStorage on every save load
+  if (parsed.analytics?.battleHistory?.length) {
+    mergeBattleHistory(parsed.analytics.battleHistory)
+  }
+  if (parsed.analytics?.tournamentRecords?.length) {
+    mergeTournamentRecords(parsed.analytics.tournamentRecords)
+  }
+  historyRevision.value++
+
   if (toastMsg) showToast(toastMsg, 'success')
 }
 
@@ -146,8 +165,12 @@ const baselineEpics = computed(() => {
 
 const optResult = computed(() => {
   if (!isLoaded.value) return null
+  const ctx =
+    hasPickupBanner.value && optBanner.value === 'pickup'
+      ? engineCtx.value
+      : standardEngineCtx.value
   return runPathOptimization(
-    engineCtx.value,
+    ctx,
     budget.value,
     optMode.value,
     selectedModules.value,
@@ -232,6 +255,7 @@ function handleLogout() {
   loginError.value = ''
   lastSyncedAt.value = null
   showRemoteModal.value = false
+  showSummaryExportModal.value = false
   remoteModalError.value = ''
   showToast('로그아웃되었습니다.', 'info')
 }
@@ -311,6 +335,53 @@ function handleClearRemoteToken() {
   showToast('저장된 인증 토큰을 삭제했습니다.', 'info')
 }
 
+async function handleBulkImportHistory(files: File[]) {
+  if (!isAuthenticated.value) {
+    showToast('로그인한 사용자만 파일을 불러올 수 있습니다.', 'warn')
+    return
+  }
+  if (files.length === 0) return
+
+  const beforeBattleCount = mergeBattleHistory([]).length
+  const beforeTourneyCount = mergeTournamentRecords([]).length
+
+  let okFiles = 0
+  let failFiles = 0
+  const allBattles: ParsedSaveInfo['analytics']['battleHistory'] = []
+  const allTourneys: ParsedSaveInfo['analytics']['tournamentRecords'] = []
+
+  for (const file of files) {
+    try {
+      const parsed = await parseSaveFile(file)
+      okFiles++
+      if (parsed.analytics?.battleHistory?.length) {
+        allBattles.push(...parsed.analytics.battleHistory)
+      }
+      if (parsed.analytics?.tournamentRecords?.length) {
+        allTourneys.push(...parsed.analytics.tournamentRecords)
+      }
+    } catch {
+      failFiles++
+    }
+  }
+
+  const afterBattles = mergeBattleHistory(allBattles)
+  const afterTourneys = mergeTournamentRecords(allTourneys)
+  const addedBattles = Math.max(0, afterBattles.length - beforeBattleCount)
+  const addedTourneys = Math.max(0, afterTourneys.length - beforeTourneyCount)
+  historyRevision.value++
+
+  if (okFiles === 0) {
+    showToast('선택한 파일들에서 유효한 세이브 데이터를 읽지 못했습니다.', 'warn')
+    return
+  }
+  const failNote = failFiles > 0 ? ` (실패 ${failFiles}개)` : ''
+  showToast(
+    `${okFiles}개 파일에서 전투 +${addedBattles}건 · 토너먼트 +${addedTourneys}건을 로컬스토리지에 누적했습니다.${failNote}`,
+    'success',
+  )
+}
+
 async function handleFileUpload(file: File) {
   if (!isAuthenticated.value) {
     showToast('로그인한 사용자만 파일을 선택할 수 있습니다.', 'warn')
@@ -385,8 +456,12 @@ function onDrop(e: DragEvent) {
     showToast('로그인 후 파일을 불러올 수 있습니다.', 'warn')
     return
   }
-  const file = e.dataTransfer?.files?.[0]
-  if (file) void handleFileUpload(file)
+  const files = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : []
+  if (files.length > 1) {
+    void handleBulkImportHistory(files)
+  } else if (files.length === 1 && files[0]) {
+    void handleFileUpload(files[0])
+  }
 }
 
 onMounted(() => {
@@ -427,9 +502,18 @@ onUnmounted(() => {
       :is-fetching-remote="isFetchingRemote"
       :last-synced-at="lastSyncedAt"
       @upload="handleFileUpload"
+      @bulk-import-history="handleBulkImportHistory"
       @logout="handleLogout"
       @fetch-remote="fetchFromRemoteServer({ openModalOnMissingToken: true })"
       @open-remote-settings="openRemoteSettings"
+      @open-summary-export="showSummaryExportModal = true"
+    />
+
+    <SummaryExportModal
+      :open="showSummaryExportModal"
+      :save-info="saveInfo"
+      @close="showSummaryExportModal = false"
+      @notify="(msg, type) => showToast(msg, type)"
     />
 
     <RemoteSaveModal
@@ -527,6 +611,22 @@ onUnmounted(() => {
         <button
           type="button"
           class="tab-btn"
+          :class="{ active: activeTab === 'timeline' }"
+          @click="activeTab = 'timeline'"
+        >
+          무한 계산기 &amp; 타임라인
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          :class="{ active: activeTab === 'battle' }"
+          @click="activeTab = 'battle'"
+        >
+          배틀 리포트 &amp; 토너먼트
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
           :class="{ active: activeTab === 'upgrade' }"
           @click="activeTab = 'upgrade'"
         >
@@ -572,9 +672,12 @@ onUnmounted(() => {
         <OptimizerPanel
           v-model:budget="budget"
           v-model:opt-mode="optMode"
+          v-model:banner-view="optBanner"
           :result="optResult"
           :selected-modules="selectedModules"
           :save-gems="saveInfo?.gems ?? null"
+          :has-pickup-banner="hasPickupBanner"
+          :banner-label="activeBannerLabel"
           @copy-schedule="handleCopySchedule"
         />
 
@@ -589,6 +692,17 @@ onUnmounted(() => {
         v-else-if="activeTab === 'reroll' && saveInfo"
         :reroll="saveInfo.reroll"
         @copy-guide="handleCopyGuide"
+      />
+
+      <UwInfinityTimelinePanel
+        v-else-if="activeTab === 'timeline' && saveInfo"
+        :save-info="saveInfo"
+      />
+
+      <BattleTournamentPanel
+        v-else-if="activeTab === 'battle' && saveInfo"
+        :save-info="saveInfo"
+        :history-revision="historyRevision"
       />
 
       <UpgradeRoiPanel v-else-if="saveInfo" :progress="saveInfo.progress" />
