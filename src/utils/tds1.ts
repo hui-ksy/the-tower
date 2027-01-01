@@ -831,7 +831,7 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
   const readEnumOrNum = (v: unknown): number => {
     if (v && typeof v === 'object') {
       const o = v as Record<string, unknown>
-      const n = Number(o.value__ ?? o.Value ?? o.value ?? 0)
+      const n = Number(o.value__ ?? o.Value ?? o.value ?? o._value ?? o.m_value ?? 0)
       return Number.isFinite(n) ? n : 0
     }
     const n = Number(v ?? 0)
@@ -840,6 +840,7 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
 
   const readListItems = (v: unknown): unknown[] => {
     if (Array.isArray(v)) return v
+    if (ArrayBuffer.isView(v)) return Array.from(v as unknown as ArrayLike<unknown>)
     if (v && typeof v === 'object') {
       const o = v as { _items?: unknown[]; _size?: number }
       if (Array.isArray(o._items)) {
@@ -1291,8 +1292,8 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
   const perkBannedIndices = toNumArray(parsedObj.bannedPerksIndex).filter((x) => x >= 0)
   const perkAutoPickOrder = toNumArray(parsedObj.autoPickOrder).filter((x) => x >= 0)
 
-  // Relics
-  const relicsRaw = toNumArray(parsedObj.relicsUnlocked)
+  // Relics (NRBF elements can be RelicState enum objects { value__: 0|1|2 } or plain ints)
+  const relicsRaw = readListItems(parsedObj.relicsUnlocked).map((x) => readEnumOrNum(x))
   const relicsOwnedCount = relicsRaw.filter((v) => v > 0).length
   const relicsTotalCount = relicsRaw.length
 

@@ -36,7 +36,9 @@ function onFileChange(event: Event) {
     <div class="header-top">
       <div class="header-title-block">
         <div class="title-row">
-          <h1 class="app-title">Sy's The Tower Page</h1>
+          <h1 class="app-title">
+            TowerLab <span class="app-title-by">by Hui</span>
+          </h1>
           <span v-if="lastSyncedAt" class="status-pill status-pill-sync">
             서버 동기화 {{ lastSyncedAt }}
           </span>
@@ -157,6 +159,13 @@ function onFileChange(event: Event) {
   font-weight: 700;
   color: #ffffff;
   letter-spacing: -0.02em;
+}
+
+.app-title-by {
+  font-size: 0.78em;
+  font-weight: 500;
+  color: #94a3b8;
+  letter-spacing: 0;
 }
 
 @media (min-width: 640px) {

@@ -19,12 +19,34 @@ const emit = defineEmits<{
   notify: [message: string, type: 'info' | 'success' | 'warn']
 }>()
 
+type PreviewZoom = 'fit' | 100 | 125 | 150
+
 const selectedSections = ref<Set<SummarySectionKey>>(
   new Set(SUMMARY_SECTION_OPTIONS.map((o) => o.key)),
 )
+const previewZoom = ref<PreviewZoom>(100)
 const previewWrap = ref<HTMLDivElement | null>(null)
 const currentCanvas = ref<HTMLCanvasElement | null>(null)
 const isCopying = ref(false)
+
+function applyCanvasDisplaySize(canvas: HTMLCanvasElement) {
+  if (previewZoom.value === 'fit') {
+    canvas.style.width = '100%'
+    canvas.style.maxWidth = '100%'
+  } else {
+    const px = Math.round((1400 * previewZoom.value) / 100)
+    canvas.style.width = `${px}px`
+    canvas.style.maxWidth = 'none'
+  }
+  canvas.style.height = 'auto'
+}
+
+function setZoom(z: PreviewZoom) {
+  previewZoom.value = z
+  if (currentCanvas.value) {
+    applyCanvasDisplaySize(currentCanvas.value)
+  }
+}
 
 function renderPreview() {
   if (!props.open || !props.saveInfo || !previewWrap.value) return
@@ -34,9 +56,9 @@ function renderPreview() {
     return
   }
   const canvas = buildAllInOneSummaryCanvas(props.saveInfo, selectedSections.value, 2)
-  canvas.style.width = '100%'
-  canvas.style.height = 'auto'
+  applyCanvasDisplaySize(canvas)
   canvas.style.display = 'block'
+  canvas.style.margin = '0 auto'
   canvas.style.borderRadius = '10px'
   currentCanvas.value = canvas
   previewWrap.value.appendChild(canvas)
@@ -128,19 +150,55 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <div class="section-chips">
-          <button
-            v-for="opt in SUMMARY_SECTION_OPTIONS"
-            :key="opt.key"
-            type="button"
-            class="sec-chip"
-            :class="{ active: selectedSections.has(opt.key) }"
-            @click="toggleSection(opt.key)"
-          >
-            {{ opt.label }}
-          </button>
-          <button type="button" class="sec-chip sec-chip-all" @click="selectAll">전체 선택</button>
-          <button type="button" class="sec-chip sec-chip-all" @click="clearAll">전체 해제</button>
+        <div class="toolbar-row">
+          <div class="section-chips">
+            <button
+              v-for="opt in SUMMARY_SECTION_OPTIONS"
+              :key="opt.key"
+              type="button"
+              class="sec-chip"
+              :class="{ active: selectedSections.has(opt.key) }"
+              @click="toggleSection(opt.key)"
+            >
+              {{ opt.label }}
+            </button>
+            <button type="button" class="sec-chip sec-chip-all" @click="selectAll">전체 선택</button>
+            <button type="button" class="sec-chip sec-chip-all" @click="clearAll">전체 해제</button>
+          </div>
+          <div class="zoom-controls" role="group" aria-label="미리보기 확대 배율">
+            <button
+              type="button"
+              class="zoom-btn"
+              :class="{ active: previewZoom === 'fit' }"
+              @click="setZoom('fit')"
+            >
+              맞춤
+            </button>
+            <button
+              type="button"
+              class="zoom-btn"
+              :class="{ active: previewZoom === 100 }"
+              @click="setZoom(100)"
+            >
+              100%
+            </button>
+            <button
+              type="button"
+              class="zoom-btn"
+              :class="{ active: previewZoom === 125 }"
+              @click="setZoom(125)"
+            >
+              125%
+            </button>
+            <button
+              type="button"
+              class="zoom-btn"
+              :class="{ active: previewZoom === 150 }"
+              @click="setZoom(150)"
+            >
+              150%
+            </button>
+          </div>
         </div>
 
         <div class="preview-scroll">
@@ -193,11 +251,11 @@ onUnmounted(() => {
 
 .modal-panel {
   width: 100%;
-  max-width: 980px;
-  max-height: 90vh;
+  max-width: min(1480px, 96vw);
+  max-height: 94vh;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   border-color: rgba(129, 140, 248, 0.32);
 }
 
@@ -238,10 +296,49 @@ onUnmounted(() => {
   color: #ffffff;
 }
 
+.toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
 .section-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.zoom-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-inner);
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+}
+
+.zoom-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.zoom-btn:hover {
+  color: #ffffff;
+}
+
+.zoom-btn.active {
+  background: #4f46e5;
+  color: #ffffff;
 }
 
 .sec-chip {
@@ -269,11 +366,11 @@ onUnmounted(() => {
 
 .preview-scroll {
   flex: 1 1 auto;
-  overflow-y: auto;
+  overflow: auto;
   border-radius: 12px;
   border: 1px solid var(--border-subtle);
   background: #050810;
-  padding: 10px;
+  padding: 12px;
   min-height: 220px;
 }
 
