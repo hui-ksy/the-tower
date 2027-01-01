@@ -10,6 +10,8 @@ const props = defineProps<{
   epics: BaselineEpic[]
   previewGems: number
   banOn?: boolean
+  bannerView?: 'standard' | 'pickup'
+  hasPickupBanner?: boolean
   selectedModules: Set<string>
   bannerLabel?: string
   epicPoolCount?: number
@@ -18,13 +20,48 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:previewGems': [gems: number]
   'update:banOn': [banOn: boolean]
+  'update:bannerView': [view: 'standard' | 'pickup']
 }>()
 
 const isBanOn = computed(() => Boolean(props.banOn))
+const hasPickup = computed(() => Boolean(props.hasPickupBanner))
+const activeBannerView = computed<'standard' | 'pickup'>(() =>
+  hasPickup.value && props.bannerView === 'pickup' ? 'pickup' : 'standard',
+)
 
-function setBanOn(next: boolean) {
-  emit('update:banOn', next)
+function selectStandardNormal() {
+  emit('update:banOn', false)
+  emit('update:bannerView', 'standard')
 }
+
+function selectPickupNormal() {
+  emit('update:banOn', false)
+  emit('update:bannerView', 'pickup')
+}
+
+function selectBanMode(view?: 'standard' | 'pickup') {
+  emit('update:banOn', true)
+  if (view) {
+    emit('update:bannerView', view)
+  }
+}
+
+const summaryLabelText = computed(() => {
+  if (isBanOn.value) {
+    if (hasPickup.value) {
+      return activeBannerView.value === 'pickup'
+        ? '방어구 3종 밴 · 픽업 배너 다음 에픽'
+        : '방어구 3종 밴 · 표준 배너 다음 에픽'
+    }
+    return '방어구 3종 밴 (체력 재생·방어 %·절대 방어) 다음 에픽'
+  }
+  if (hasPickup.value) {
+    return activeBannerView.value === 'pickup'
+      ? '픽업 배너 (금지 없음) 다음 에픽'
+      : '표준뽑기 배너 (금지 없음) 다음 에픽'
+  }
+  return '그냥 뽑기 (금지 없음) 다음 에픽'
+})
 
 const gemsDraft = ref(String(props.previewGems))
 const previewCount = computed(() => Math.max(1, Math.floor(props.previewGems / 20)))
@@ -77,7 +114,8 @@ function isTarget(id: string) {
   <section class="card-surface panel">
     <div class="panel-header">
       <div class="tag-group">
-        <span class="tag-primary">{{ bannerLabel ?? '표준 배너' }}</span>
+        <span class="tag-primary">표준 배너</span>
+        <span v-if="hasPickup" class="tag-pickup">{{ bannerLabel }}</span>
         <span class="tag-muted">에픽 {{ epicPoolCount ?? 28 }}종</span>
       </div>
       <div class="gems-control">
@@ -101,33 +139,81 @@ function isTarget(id: string) {
       <button
         type="button"
         class="mode-toggle-btn"
-        :class="{ active: !isBanOn }"
-        :aria-pressed="!isBanOn"
-        @click="setBanOn(false)"
+        :class="{ active: !isBanOn && activeBannerView === 'standard' }"
+        :aria-pressed="!isBanOn && activeBannerView === 'standard'"
+        @click="selectStandardNormal"
       >
-        그냥 뽑기
+        {{ hasPickup ? '표준뽑기 배너' : '그냥 뽑기' }}
+      </button>
+      <button
+        v-if="hasPickup"
+        type="button"
+        class="mode-toggle-btn"
+        :class="{ 'active-pickup': !isBanOn && activeBannerView === 'pickup' }"
+        :aria-pressed="!isBanOn && activeBannerView === 'pickup'"
+        @click="selectPickupNormal"
+      >
+        픽업 배너
       </button>
       <button
         type="button"
         class="mode-toggle-btn"
         :class="{ 'active-ban': isBanOn }"
         :aria-pressed="isBanOn"
-        @click="setBanOn(true)"
+        @click="selectBanMode()"
       >
-        방어구 3종 밴 뽑기
+        {{ hasPickup ? '방어구 3종 밴' : '방어구 3종 밴 뽑기' }}
       </button>
     </div>
 
-    <div class="summary-box" :class="{ 'summary-box-ban': isBanOn }">
+    <div
+      v-if="hasPickup && isBanOn"
+      class="ban-banner-subtoggle"
+      role="group"
+      aria-label="방어구 3종 밴 배너 구분"
+    >
+      <button
+        type="button"
+        class="subtoggle-btn"
+        :class="{ active: activeBannerView === 'standard' }"
+        @click="selectBanMode('standard')"
+      >
+        방어구 3종 · 표준 배너
+      </button>
+      <button
+        type="button"
+        class="subtoggle-btn"
+        :class="{ 'active-pickup': activeBannerView === 'pickup' }"
+        @click="selectBanMode('pickup')"
+      >
+        방어구 3종 · 픽업 배너
+      </button>
+    </div>
+
+    <div
+      class="summary-box"
+      :class="{
+        'summary-box-ban': isBanOn,
+        'summary-box-pickup': !isBanOn && activeBannerView === 'pickup',
+      }"
+    >
       <div>
-        <div class="summary-label" :class="{ 'summary-label-ban': isBanOn }">
-          {{
-            isBanOn
-              ? '방어구 3종 밴 (체력 재생·방어 %·절대 방어) 다음 에픽'
-              : '그냥 뽑기 (금지 없음) 다음 에픽'
-          }}
+        <div
+          class="summary-label"
+          :class="{
+            'summary-label-ban': isBanOn,
+            'summary-label-pickup': !isBanOn && activeBannerView === 'pickup',
+          }"
+        >
+          {{ summaryLabelText }}
         </div>
-        <div class="summary-value-primary" :class="{ 'summary-value-ban': isBanOn }">
+        <div
+          class="summary-value-primary"
+          :class="{
+            'summary-value-ban': isBanOn,
+            'summary-value-pickup': !isBanOn && activeBannerView === 'pickup',
+          }"
+        >
           <template v-if="epics.length > 0">
             {{ epics[0]!.pull }}번째 · {{ epics[0]!.module.name }}
             ({{ epics[0]!.gems.toLocaleString() }}보석)
@@ -186,6 +272,7 @@ function isTarget(id: string) {
 .tag-group {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -197,6 +284,16 @@ function isTarget(id: string) {
   background: rgba(99, 102, 241, 0.16);
   border: 1px solid rgba(129, 140, 248, 0.35);
   color: #a5b4fc;
+}
+
+.tag-pickup {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(192, 132, 252, 0.18);
+  border: 1px solid rgba(192, 132, 252, 0.42);
+  color: #e9d5ff;
 }
 
 .tag-muted {
@@ -276,11 +373,59 @@ function isTarget(id: string) {
   box-shadow: 0 4px 12px -4px rgba(79, 70, 229, 0.8);
 }
 
+.mode-toggle-btn.active-pickup {
+  background: rgba(168, 85, 247, 0.28);
+  border-color: rgba(192, 132, 252, 0.55);
+  color: #f3e8ff;
+  box-shadow: 0 4px 12px -4px rgba(168, 85, 247, 0.55);
+}
+
 .mode-toggle-btn.active-ban {
   background: rgba(245, 158, 11, 0.2);
   border-color: rgba(245, 158, 11, 0.45);
   color: #fde68a;
   box-shadow: 0 4px 12px -4px rgba(245, 158, 11, 0.45);
+}
+
+.ban-banner-subtoggle {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(120, 53, 15, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  margin-top: -6px;
+  margin-bottom: 12px;
+}
+
+.subtoggle-btn {
+  flex: 1 1 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.subtoggle-btn:hover {
+  color: #ffffff;
+}
+
+.subtoggle-btn.active {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+
+.subtoggle-btn.active-pickup {
+  background: rgba(168, 85, 247, 0.26);
+  border-color: rgba(192, 132, 252, 0.52);
+  color: #f3e8ff;
 }
 
 .summary-box {
@@ -301,6 +446,11 @@ function isTarget(id: string) {
   border-color: rgba(245, 158, 11, 0.38);
 }
 
+.summary-box-pickup {
+  background: rgba(88, 28, 135, 0.18);
+  border-color: rgba(192, 132, 252, 0.4);
+}
+
 .summary-label {
   font-size: 11px;
   color: var(--text-secondary);
@@ -308,6 +458,10 @@ function isTarget(id: string) {
 
 .summary-label-ban {
   color: #fcd34d;
+}
+
+.summary-label-pickup {
+  color: #d8b4fe;
 }
 
 .summary-value-primary {
@@ -319,6 +473,10 @@ function isTarget(id: string) {
 
 .summary-value-ban {
   color: #fde68a;
+}
+
+.summary-value-pickup {
+  color: #f3e8ff;
 }
 
 .summary-right {

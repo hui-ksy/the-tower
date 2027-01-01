@@ -254,9 +254,10 @@ export function computeHiddenOptionNames(mod: SavedModuleItem, isV30: boolean): 
   const openSlots = getModuleUnlockedSlotCount(mod.level)
   const namesByRaw = getNameByRaw(mod.infoIndex)
   const hidden = new Set<string>()
+  // v30.0.1+: 미해금 칸도 잠기지 않았으면 다시 뽑을 수 있고, 잠긴 미해금 칸과 같은 옵션만 중복 제외된다.
   for (let slot = openSlots; slot < mod.effects.length; slot++) {
     const raw = Number(mod.effects[slot] || 0)
-    if (raw > 0) {
+    if (raw > 0 && mod.effectLocked[slot]) {
       const nm = namesByRaw.get(raw)
       if (nm) hidden.add(nm)
     }
@@ -447,7 +448,9 @@ export function startRerollOptimization(params: RerollOptParams): RerollJobHandl
   }
   const hiddenTargets = getUnavailableHiddenTargets(mod, visibleEffects, hiddenNames, targets)
   if (hiddenTargets.length) {
-    params.onError?.(`미해금 칸과 중복되어 새로 뽑을 수 없는 목표입니다: ${hiddenTargets.join(', ')}`)
+    params.onError?.(
+      `미해금 칸의 잠긴 옵션과 중복되어 새로 뽑을 수 없는 목표입니다: ${hiddenTargets.join(', ')}`,
+    )
     return handle
   }
   const targetNamesList = targets.map((t) => t.name)

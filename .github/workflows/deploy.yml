@@ -31,7 +31,13 @@ jobs:
         run: npm ci
 
       - name: Build
-        run: npm run build
+        env:
+          SECRET_REMOTE_SAVE_TOKEN_ENC: ${{ secrets.VITE_REMOTE_SAVE_TOKEN_ENC }}
+        run: |
+          if [ -n "$SECRET_REMOTE_SAVE_TOKEN_ENC" ]; then
+            export VITE_REMOTE_SAVE_TOKEN_ENC="$SECRET_REMOTE_SAVE_TOKEN_ENC"
+          fi
+          npm run build
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3

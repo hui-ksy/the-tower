@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { COMMON_INDEXES, RARE_INDEXES, SLOTS } from '@/data/modules'
+import { COMMON_INDEXES, RARE_INDEXES, SLOT_MAP, SLOTS } from '@/data/modules'
 import type {
   CustomEpicModule,
   ParsedSaveInfo,
@@ -18,26 +18,60 @@ import {
   isDefaultRuleOverrides,
   verifyPullAgainstAfterSave,
 } from '@/utils/optimizer'
+import {
+  RemoteSaveError,
+  fetchRemotePlayerInfo,
+  type RemoteSaveConfig,
+} from '@/utils/remoteSave'
 import { parseSaveFile } from '@/utils/tds1'
 
 const props = defineProps<{
   saveInfo: ParsedSaveInfo
   engineCtx: EngineContext
   rules: PullRuleOverrides
+  remoteConfig: RemoteSaveConfig
+  hasRemoteToken: boolean
 }>()
 
 const emit = defineEmits<{
   'update:rules': [rules: PullRuleOverrides]
   'apply-after-save': [save: ParsedSaveInfo]
+  'open-remote-settings': []
   notify: [message: string, type: 'info' | 'success' | 'warn']
 }>()
 
 const isOpen = ref(false)
-const activeSubTab = ref<'verify' | 'rules'>('verify')
+const activeSubTab = ref<'rules' | 'verify'>('rules')
+const showAdvanced = ref(false)
+
+// Banner mode: 'standard' | 'pickup'
+const bannerMode = ref<'standard' | 'pickup'>(
+  props.rules.featuredPct > 0 || props.rules.featuredIndexes.length > 0 ? 'pickup' : 'standard',
+)
+const pickupTotalPct = ref<number>(
+  props.rules.featuredIndexes.length > 0 && props.rules.featuredPct > 0
+    ? Math.round(props.rules.featuredIndexes.length * props.rules.featuredPct * 100) / 100
+    : 50,
+)
+
+watch(
+  () => [props.rules.featuredPct, props.rules.featuredIndexes.length] as const,
+  ([pct, len]) => {
+    if (pct === 0 && len === 0) {
+      bannerMode.value = 'standard'
+    } else if (pct > 0 || len > 0) {
+      bannerMode.value = 'pickup'
+      if (pct > 0 && len > 0) {
+        pickupTotalPct.value = Math.round(len * pct * 100) / 100
+      }
+    }
+  },
+)
 
 // Verifier state
 const afterSave = ref<ParsedSaveInfo | null>(null)
 const isParsingAfter = ref(false)
+const isFetchingAfterRemote = ref(false)
 const pullCountMode = ref<'auto' | '1' | '10' | 'custom'>('auto')
 const customPullCount = ref(10)
 const verifyBanOn = ref(false)
@@ -49,6 +83,41 @@ const newEpicName = ref('')
 
 const isCustomRules = computed(() => !isDefaultRuleOverrides(props.rules))
 const allEpics = computed(() => getAllEpicModules(props.rules))
+
+const hasAdvancedOverrides = computed(() => {
+  const r = props.rules
+  return (
+    r.extraEpics.length > 0 ||
+    r.pityConsumesRarityRoll !== 'auto' ||
+    r.substatDraws.common !== DEFAULT_SUBSTAT_DRAWS.common ||
+    r.substatDraws.rare !== DEFAULT_SUBSTAT_DRAWS.rare ||
+    r.substatDraws.epic !== DEFAULT_SUBSTAT_DRAWS.epic ||
+    r.streamOffset > 0
+  )
+})
+
+const selectedFeaturedModules = computed(() =>
+  allEpics.value.filter((m) => props.rules.featuredIndexes.includes(m.infoIndex)),
+)
+
+const totalFeaturedPct = computed(() => {
+  const raw = props.rules.featuredIndexes.length * props.rules.featuredPct
+  return Math.min(100, Math.round(raw * 100) / 100)
+})
+
+const perModuleFeaturedPct = computed(() => {
+  if (props.rules.featuredIndexes.length === 0 || props.rules.featuredPct <= 0) return 0
+  return Math.round(props.rules.featuredPct * 100) / 100
+})
+
+function isSlotFullySelected(slotId: SlotId): boolean {
+  const slotIndexes = allEpics.value.filter((m) => m.slot === slotId).map((m) => m.infoIndex)
+  return (
+    slotIndexes.length > 0 &&
+    props.rules.featuredIndexes.length === slotIndexes.length &&
+    slotIndexes.every((idx) => props.rules.featuredIndexes.includes(idx))
+  )
+}
 
 watch(
   () => props.saveInfo,
@@ -80,7 +149,11 @@ const verifyResult = computed<VerifyPullResult | null>(() => {
 const activeSummaryText = computed(() => {
   const parts: string[] = []
   if (props.rules.featuredIndexes.length > 0 && props.rules.featuredPct > 0) {
-    parts.push(`픽업 ${props.rules.featuredIndexes.length}종 (${props.rules.featuredPct}%)`)
+    const total = Math.min(
+      100,
+      Math.round(props.rules.featuredIndexes.length * props.rules.featuredPct * 10) / 10,
+    )
+    parts.push(`픽업 ${props.rules.featuredIndexes.length}종 (합계 ${total}%)`)
   }
   if (props.rules.extraEpics.length > 0) {
     parts.push(`신규 에픽 +${props.rules.extraEpics.length}`)
@@ -142,6 +215,31 @@ async function onAfterSaveSelected(event: Event) {
   }
 }
 
+async function onAfterSaveFromServer() {
+  if (!props.hasRemoteToken) {
+    emit('open-remote-settings')
+    emit('notify', '먼저 서버 설정에서 Bearer 토큰을 입력해 주세요.', 'info')
+    return
+  }
+  if (isFetchingAfterRemote.value || isParsingAfter.value) return
+  isFetchingAfterRemote.value = true
+  try {
+    const file = await fetchRemotePlayerInfo(props.remoteConfig)
+    const parsed = await parseSaveFile(file)
+    afterSave.value = parsed
+    emit('notify', '서버에서 뽑기 후 playerInfo.dat를 불러와 비교를 완료했습니다.', 'success')
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : '서버에서 뽑기 후 세이브를 불러오지 못했습니다.'
+    emit('notify', message, 'warn')
+    if (err instanceof RemoteSaveError && err.code === 'unauthorized') {
+      emit('open-remote-settings')
+    }
+  } finally {
+    isFetchingAfterRemote.value = false
+  }
+}
+
 function clearAfterSave() {
   afterSave.value = null
 }
@@ -191,29 +289,54 @@ function removeCustomEpic(idx: number) {
   })
 }
 
+function applyPickupSelection(indexes: number[], totalPct = pickupTotalPct.value) {
+  const clampedTotal = Math.max(0, Math.min(100, Number(totalPct) || 0))
+  pickupTotalPct.value = clampedTotal
+  const perPct = indexes.length > 0 ? clampedTotal / indexes.length : 0
+  updateRules({
+    featuredIndexes: indexes,
+    featuredPct: perPct,
+  })
+}
+
+function selectBannerMode(mode: 'standard' | 'pickup') {
+  bannerMode.value = mode
+  if (mode === 'standard') {
+    updateRules({ featuredPct: 0, featuredIndexes: [] })
+  } else {
+    const total = pickupTotalPct.value > 0 ? pickupTotalPct.value : 50
+    pickupTotalPct.value = total
+    if (props.rules.featuredIndexes.length > 0) {
+      applyPickupSelection(props.rules.featuredIndexes, total)
+    }
+  }
+}
+
+function selectSlotPickup(slotId: SlotId) {
+  const slotIndexes = allEpics.value.filter((m) => m.slot === slotId).map((m) => m.infoIndex)
+  bannerMode.value = 'pickup'
+  applyPickupSelection(slotIndexes)
+}
+
+function clearPickupSelection() {
+  applyPickupSelection([])
+}
+
 function toggleFeatured(idx: number) {
-  const set = new Set(props.rules.featuredIndexes)
-  if (set.has(idx)) set.delete(idx)
-  else set.add(idx)
-  const next = Array.from(set)
-  const nextPct = next.length === 0 ? 0 : props.rules.featuredPct === 0 ? 50 : props.rules.featuredPct
-  updateRules({
-    featuredIndexes: next,
-    featuredPct: nextPct,
-  })
+  const current = props.rules.featuredIndexes
+  const next = current.includes(idx) ? current.filter((i) => i !== idx) : [...current, idx]
+  bannerMode.value = 'pickup'
+  applyPickupSelection(next)
 }
 
-function setFeaturedPreset(pct: number) {
-  updateRules({
-    featuredPct: pct,
-    featuredIndexes: pct === 0 ? [] : props.rules.featuredIndexes,
-  })
-}
-
-function onFeaturedPctInput(event: Event) {
+function onPickupTotalPctInput(event: Event) {
   const val = parseFloat((event.target as HTMLInputElement).value)
   if (Number.isNaN(val)) return
-  updateRules({ featuredPct: Math.max(0, Math.min(100, val)) })
+  applyPickupSelection(props.rules.featuredIndexes, val)
+}
+
+function setPickupTotalPct(pct: number) {
+  applyPickupSelection(props.rules.featuredIndexes, pct)
 }
 
 function onPityModeChange(mode: PityRollMode) {
@@ -274,7 +397,7 @@ function formatRarityKo(rarity: 'common' | 'rare' | 'epic'): string {
           :aria-expanded="isOpen"
           @click="isOpen = !isOpen"
         >
-          <span>업데이트 검증 &amp; 규칙 설정</span>
+          <span>배너 · 예측 설정</span>
           <span class="chevron" :class="{ open: isOpen }">▾</span>
         </button>
       </div>
@@ -285,19 +408,19 @@ function formatRarityKo(rarity: 'common' | 'rare' | 'epic'): string {
         <button
           type="button"
           class="subtab-btn"
-          :class="{ active: activeSubTab === 'verify' }"
-          @click="activeSubTab = 'verify'"
+          :class="{ active: activeSubTab === 'rules' }"
+          @click="activeSubTab = 'rules'"
         >
-          1. 업데이트 검증 (뽑기 전/후 비교)
+          배너 &amp; 규칙 설정
+          <span v-if="isCustomRules" class="dot-active" />
         </button>
         <button
           type="button"
           class="subtab-btn"
-          :class="{ active: activeSubTab === 'rules' }"
-          @click="activeSubTab = 'rules'"
+          :class="{ active: activeSubTab === 'verify' }"
+          @click="activeSubTab = 'verify'"
         >
-          2. 예측 규칙 즉시 조정
-          <span v-if="isCustomRules" class="dot-active" />
+          업데이트 검증 (뽑기 전/후 비교)
         </button>
       </div>
 
@@ -327,12 +450,21 @@ function formatRarityKo(rarity: 'common' | 'rare' | 'epic'): string {
                 {{ afterSave.rarePity ?? '?' }}/10
               </div>
               <div class="after-actions">
+                <button
+                  type="button"
+                  class="btn-remote-sm"
+                  :disabled="isFetchingAfterRemote || isParsingAfter"
+                  @click="onAfterSaveFromServer"
+                >
+                  {{ isFetchingAfterRemote ? '불러오는 중...' : '서버에서 다시 불러오기' }}
+                </button>
                 <label class="btn-outline-sm">
                   다른 파일 선택
                   <input
                     type="file"
                     accept=".dat,.txt,.json,*/*"
                     class="sr-only"
+                    :disabled="isFetchingAfterRemote || isParsingAfter"
                     @change="onAfterSaveSelected"
                   />
                 </label>
@@ -343,16 +475,26 @@ function formatRarityKo(rarity: 'common' | 'rare' | 'epic'): string {
               </div>
             </template>
             <template v-else>
-              <label class="upload-after-btn">
-                {{ isParsingAfter ? '분석 중...' : '뽑기 후 playerInfo.dat 선택' }}
-                <input
-                  type="file"
-                  accept=".dat,.txt,.json,*/*"
-                  class="sr-only"
-                  :disabled="isParsingAfter"
-                  @change="onAfterSaveSelected"
-                />
-              </label>
+              <div class="after-empty-actions">
+                <button
+                  type="button"
+                  class="upload-after-remote-btn"
+                  :disabled="isFetchingAfterRemote || isParsingAfter"
+                  @click="onAfterSaveFromServer"
+                >
+                  {{ isFetchingAfterRemote ? '서버에서 불러오는 중...' : '서버에서 불러오기' }}
+                </button>
+                <label class="upload-after-btn">
+                  {{ isParsingAfter ? '분석 중...' : '파일 선택' }}
+                  <input
+                    type="file"
+                    accept=".dat,.txt,.json,*/*"
+                    class="sr-only"
+                    :disabled="isParsingAfter || isFetchingAfterRemote"
+                    @change="onAfterSaveSelected"
+                  />
+                </label>
+              </div>
             </template>
           </div>
         </div>
@@ -498,8 +640,12 @@ function formatRarityKo(rarity: 'common' | 'rare' | 'epic'): string {
           </div>
 
           <div v-if="verifyResult.status === 'seed_shifted'" class="result-footer">
-            <button type="button" class="btn-outline-sm" @click="activeSubTab = 'rules'">
-              규칙 즉시 조정 탭으로 이동 →
+            <button
+              type="button"
+              class="btn-outline-sm"
+              @click="activeSubTab = 'rules'; showAdvanced = true"
+            >
+              고급 난수 규칙 조정으로 이동 →
             </button>
           </div>
         </div>
@@ -523,199 +669,267 @@ function formatRarityKo(rarity: 'common' | 'rare' | 'epic'): string {
         </div>
       </div>
 
-      <!-- TAB 2: Rule Overrides -->
+      <!-- TAB 2: Rule Overrides (Simplified) -->
       <div v-else class="panel-content rules-grid">
-        <!-- Banner / Featured -->
+        <!-- Simple Banner Selector -->
         <div class="rule-section">
           <div class="rule-section-head">
-            <h4>픽업 배너 설정</h4>
+            <div>
+              <h4>배너 선택</h4>
+              <p class="section-sub-note">선택하면 아래 미래시와 최적 경로에 즉시 반영됩니다.</p>
+            </div>
             <div class="chip-group">
               <button
                 type="button"
                 class="chip-btn"
-                :class="{ active: rules.featuredPct === 0 }"
-                @click="setFeaturedPreset(0)"
+                :class="{ active: bannerMode === 'standard' }"
+                @click="selectBannerMode('standard')"
               >
-                표준 (0%)
+                표준 배너
               </button>
               <button
                 type="button"
                 class="chip-btn"
-                :class="{ active: rules.featuredPct === 50 }"
-                @click="setFeaturedPreset(50)"
+                :class="{ active: bannerMode === 'pickup' }"
+                @click="selectBannerMode('pickup')"
               >
-                단일 픽업 (50%)
-              </button>
-              <button
-                type="button"
-                class="chip-btn"
-                :class="{ active: rules.featuredPct === 12.5 }"
-                @click="setFeaturedPreset(12.5)"
-              >
-                4종 픽업 (각 12.5%)
+                픽업 배너
               </button>
             </div>
           </div>
 
-          <div class="inline-row">
-            <label class="field-label">
-              모듈당 픽업 확률 (%)
-              <input
-                type="number"
-                step="0.5"
-                min="0"
-                max="100"
-                :value="rules.featuredPct"
-                class="num-input-sm"
-                @input="onFeaturedPctInput"
-              />
-            </label>
-            <span class="muted-note">
-              선택된 픽업 모듈 {{ rules.featuredIndexes.length }}종 · 합계
-              {{ (rules.featuredIndexes.length * rules.featuredPct).toFixed(1) }}%
-            </span>
-          </div>
+          <p v-if="bannerMode === 'standard'" class="banner-status-line">
+            모든 에픽 모듈이 동일한 기본 확률로 등장하는 표준 배너 기준으로 예측합니다.
+          </p>
 
-          <div class="featured-grid">
-            <button
-              v-for="m in allEpics"
-              :key="m.infoIndex"
-              type="button"
-              class="feat-chip"
-              :class="{ active: rules.featuredIndexes.includes(m.infoIndex) }"
-              @click="toggleFeatured(m.infoIndex)"
-            >
-              {{ m.name }} <span class="mono">#{{ m.infoIndex }}</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Extra Epic Modules -->
-        <div class="rule-section">
-          <div class="rule-section-head">
-            <h4>신규 에픽 모듈 추가 (현재 총 {{ allEpics.length }}종)</h4>
-          </div>
-          <div class="add-epic-form">
-            <input
-              v-model="newEpicIndex"
-              type="number"
-              min="1"
-              placeholder="infoIndex (예: 54)"
-              class="text-input-sm"
-            />
-            <select v-model="newEpicSlot" class="select-sm">
-              <option v-for="s in SLOTS" :key="s.id" :value="s.id">{{ s.name }}</option>
-            </select>
-            <input
-              v-model="newEpicName"
-              type="text"
-              placeholder="모듈 이름 (선택)"
-              class="text-input-md"
-              @keyup.enter="addCustomEpic()"
-            />
-            <button type="button" class="btn-primary-sm" @click="addCustomEpic()">추가</button>
-          </div>
-
-          <div v-if="rules.extraEpics.length > 0" class="custom-epic-list">
-            <span v-for="e in rules.extraEpics" :key="e.infoIndex" class="custom-epic-tag">
-              {{ e.name }} (#{{ e.infoIndex }})
-              <button
-                type="button"
-                class="tag-remove"
-                aria-label="삭제"
-                @click="removeCustomEpic(e.infoIndex)"
-              >
-                ×
-              </button>
-            </span>
-          </div>
-        </div>
-
-        <!-- RNG Consumption Rules -->
-        <div class="rule-section">
-          <div class="rule-section-head">
-            <h4>난수 소비 규칙 조정</h4>
-            <button type="button" class="btn-ghost-sm" @click="resetRules">기본값 복원</button>
-          </div>
-
-          <div class="rng-controls">
-            <div class="rng-row">
-              <span class="opt-label">천장 확정 시 등급 난수 소모</span>
+          <template v-else>
+            <!-- Quick slot selection & total pickup % -->
+            <div class="pickup-toolbar">
               <div class="chip-group">
+                <span class="opt-label">종류별 빠른 선택</span>
                 <button
+                  v-for="s in SLOTS"
+                  :key="s.id"
                   type="button"
-                  class="chip-btn"
-                  :class="{ active: rules.pityConsumesRarityRoll === 'auto' }"
-                  @click="onPityModeChange('auto')"
+                  class="chip-btn slot-quick-btn"
+                  :class="{ active: isSlotFullySelected(s.id) }"
+                  @click="selectSlotPickup(s.id)"
                 >
-                  자동 (버전 기준)
+                  <span class="slot-dot" :class="s.dotClass"></span>
+                  {{ s.name }} 전체 ({{ allEpics.filter((m) => m.slot === s.id).length }})
                 </button>
                 <button
+                  v-if="rules.featuredIndexes.length > 0"
                   type="button"
-                  class="chip-btn"
-                  :class="{ active: rules.pityConsumesRarityRoll === 'yes' }"
-                  @click="onPityModeChange('yes')"
+                  class="btn-ghost-sm"
+                  @click="clearPickupSelection"
                 >
-                  소모함 (v29.2+)
+                  선택 해제
                 </button>
+              </div>
+
+              <div class="pickup-pct-row">
+                <label class="field-label">
+                  픽업 합계 확률 (%)
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    max="100"
+                    :value="pickupTotalPct"
+                    class="num-input-sm"
+                    @input="onPickupTotalPctInput"
+                  />
+                </label>
                 <button
+                  v-if="pickupTotalPct !== 50"
                   type="button"
-                  class="chip-btn"
-                  :class="{ active: rules.pityConsumesRarityRoll === 'no' }"
-                  @click="onPityModeChange('no')"
+                  class="btn-ghost-sm"
+                  @click="setPickupTotalPct(50)"
                 >
-                  건너뜀 (~v29.1)
+                  50%
                 </button>
               </div>
             </div>
 
-            <div class="rng-row">
-              <span class="opt-label">등급별 부옵션 난수 소비 수 (기본 2 / 8 / 12)</span>
-              <div class="draw-inputs">
-                <label class="field-label">
-                  일반
-                  <input
-                    type="number"
-                    min="0"
-                    max="30"
-                    :value="rules.substatDraws.common"
-                    class="num-input-xs"
-                    @input="onSubstatDrawChange('common', $event)"
-                  />
-                </label>
-                <label class="field-label">
-                  희귀
-                  <input
-                    type="number"
-                    min="0"
-                    max="30"
-                    :value="rules.substatDraws.rare"
-                    class="num-input-xs"
-                    @input="onSubstatDrawChange('rare', $event)"
-                  />
-                </label>
-                <label class="field-label">
-                  에픽
-                  <input
-                    type="number"
-                    min="0"
-                    max="30"
-                    :value="rules.substatDraws.epic"
-                    class="num-input-xs"
-                    @input="onSubstatDrawChange('epic', $event)"
-                  />
-                </label>
-                <label class="field-label">
-                  시작 오프셋
-                  <input
-                    type="number"
-                    min="0"
-                    max="32"
-                    :value="rules.streamOffset"
-                    class="num-input-xs"
-                    @input="onStreamOffsetChange"
-                  />
-                </label>
+            <div class="banner-status-line" :class="{ 'banner-status-active': selectedFeaturedModules.length > 0 }">
+              <template v-if="selectedFeaturedModules.length > 0">
+                <strong>{{ selectedFeaturedModules.length }}종 선택됨</strong> · 에픽 당첨 시 합계
+                <strong>{{ totalFeaturedPct }}%</strong> (종당 {{ perModuleFeaturedPct }}%) · 나머지
+                {{ Math.max(0, Math.round((100 - totalFeaturedPct) * 100) / 100) }}% 일반 풀 추첨
+              </template>
+              <template v-else>
+                위에서 종류(코어/대포/발전기/방어구)를 고르거나, 아래에서 픽업할 모듈을 자유롭게 클릭해 주세요.
+              </template>
+            </div>
+
+            <div class="featured-grid">
+              <button
+                v-for="m in allEpics"
+                :key="m.infoIndex"
+                type="button"
+                class="feat-chip"
+                :class="{ active: rules.featuredIndexes.includes(m.infoIndex) }"
+                @click="toggleFeatured(m.infoIndex)"
+              >
+                <span class="slot-dot" :class="SLOT_MAP[m.slot].dotClass"></span>
+                {{ m.name }}
+              </button>
+            </div>
+          </template>
+        </div>
+
+        <!-- Collapsible Advanced Settings -->
+        <div class="advanced-wrap">
+          <button
+            type="button"
+            class="advanced-toggle-btn"
+            :aria-expanded="showAdvanced"
+            @click="showAdvanced = !showAdvanced"
+          >
+            <span class="advanced-toggle-left">
+              <span class="chevron" :class="{ open: showAdvanced }">▾</span>
+              <span>고급 설정 (게임 업데이트 대응 · 신규 모듈/난수 보정)</span>
+              <span v-if="hasAdvancedOverrides" class="dot-active" />
+            </span>
+            <span class="advanced-hint">평소에는 건드리지 않아도 됩니다</span>
+          </button>
+
+          <div v-if="showAdvanced" class="advanced-body">
+            <!-- Extra Epic Modules -->
+            <div class="rule-section">
+              <div class="rule-section-head">
+                <h4>신규 에픽 모듈 추가 (현재 총 {{ allEpics.length }}종)</h4>
+              </div>
+              <p class="section-sub-note">
+                업데이트로 새 에픽 모듈이 추가되었을 때 게임 내부 번호(infoIndex)를 임시 등록합니다.
+              </p>
+              <div class="add-epic-form">
+                <input
+                  v-model="newEpicIndex"
+                  type="number"
+                  min="1"
+                  placeholder="infoIndex (예: 54)"
+                  class="text-input-sm"
+                />
+                <select v-model="newEpicSlot" class="select-sm">
+                  <option v-for="s in SLOTS" :key="s.id" :value="s.id">{{ s.name }}</option>
+                </select>
+                <input
+                  v-model="newEpicName"
+                  type="text"
+                  placeholder="모듈 이름 (선택)"
+                  class="text-input-md"
+                  @keyup.enter="addCustomEpic()"
+                />
+                <button type="button" class="btn-primary-sm" @click="addCustomEpic()">추가</button>
+              </div>
+
+              <div v-if="rules.extraEpics.length > 0" class="custom-epic-list">
+                <span v-for="e in rules.extraEpics" :key="e.infoIndex" class="custom-epic-tag">
+                  {{ e.name }} (#{{ e.infoIndex }})
+                  <button
+                    type="button"
+                    class="tag-remove"
+                    aria-label="삭제"
+                    @click="removeCustomEpic(e.infoIndex)"
+                  >
+                    ×
+                  </button>
+                </span>
+              </div>
+            </div>
+
+            <!-- RNG Consumption Rules -->
+            <div class="rule-section">
+              <div class="rule-section-head">
+                <h4>난수 소비 규칙 보정</h4>
+                <button type="button" class="btn-ghost-sm" @click="resetRules">전체 기본값 복원</button>
+              </div>
+              <p class="section-sub-note">
+                게임 패치로 뽑기 예측이 어긋날 때(업데이트 검증에서 오차 발생 시)만 조정합니다.
+              </p>
+
+              <div class="rng-controls">
+                <div class="rng-row">
+                  <span class="opt-label">천장 확정 시 등급 난수 소모</span>
+                  <div class="chip-group">
+                    <button
+                      type="button"
+                      class="chip-btn"
+                      :class="{ active: rules.pityConsumesRarityRoll === 'auto' }"
+                      @click="onPityModeChange('auto')"
+                    >
+                      자동
+                    </button>
+                    <button
+                      type="button"
+                      class="chip-btn"
+                      :class="{ active: rules.pityConsumesRarityRoll === 'yes' }"
+                      @click="onPityModeChange('yes')"
+                    >
+                      소모함 (v29.2+)
+                    </button>
+                    <button
+                      type="button"
+                      class="chip-btn"
+                      :class="{ active: rules.pityConsumesRarityRoll === 'no' }"
+                      @click="onPityModeChange('no')"
+                    >
+                      건너뜀 (~v29.1)
+                    </button>
+                  </div>
+                </div>
+
+                <div class="rng-row">
+                  <span class="opt-label">등급별 부옵션 난수 수 (기본 2 / 8 / 12)</span>
+                  <div class="draw-inputs">
+                    <label class="field-label">
+                      일반
+                      <input
+                        type="number"
+                        min="0"
+                        max="30"
+                        :value="rules.substatDraws.common"
+                        class="num-input-xs"
+                        @input="onSubstatDrawChange('common', $event)"
+                      />
+                    </label>
+                    <label class="field-label">
+                      희귀
+                      <input
+                        type="number"
+                        min="0"
+                        max="30"
+                        :value="rules.substatDraws.rare"
+                        class="num-input-xs"
+                        @input="onSubstatDrawChange('rare', $event)"
+                      />
+                    </label>
+                    <label class="field-label">
+                      에픽
+                      <input
+                        type="number"
+                        min="0"
+                        max="30"
+                        :value="rules.substatDraws.epic"
+                        class="num-input-xs"
+                        @input="onSubstatDrawChange('epic', $event)"
+                      />
+                    </label>
+                    <label class="field-label">
+                      시작 오프셋
+                      <input
+                        type="number"
+                        min="0"
+                        max="32"
+                        :value="rules.streamOffset"
+                        class="num-input-xs"
+                        @input="onStreamOffsetChange"
+                      />
+                    </label>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -916,8 +1130,41 @@ function formatRarityKo(rarity: 'common' | 'rare' | 'epic'): string {
   color: var(--text-secondary);
 }
 
-.upload-after-btn {
+.after-empty-actions {
   margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.upload-after-remote-btn {
+  flex: 1 1 140px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, opacity 0.15s;
+}
+
+.upload-after-remote-btn:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.26);
+  color: #a7f3d0;
+}
+
+.upload-after-remote-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.upload-after-btn {
+  flex: 0 1 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -929,6 +1176,29 @@ function formatRarityKo(rarity: 'common' | 'rare' | 'epic'): string {
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.btn-remote-sm {
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.btn-remote-sm:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.26);
+  color: #a7f3d0;
+}
+
+.btn-remote-sm:disabled {
+  opacity: 0.65;
+  cursor: wait;
 }
 
 .upload-after-btn:hover {
@@ -1193,8 +1463,11 @@ function formatRarityKo(rarity: 'common' | 'rare' | 'epic'): string {
 }
 
 .feat-chip {
-  padding: 4px 8px;
-  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 8px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-secondary);
@@ -1207,6 +1480,96 @@ function formatRarityKo(rarity: 'common' | 'rare' | 'epic'): string {
   border-color: rgba(192, 132, 252, 0.55);
   color: #f3e8ff;
   font-weight: 600;
+}
+
+.section-sub-note {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.pickup-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.slot-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pickup-pct-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.banner-status-line {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.banner-status-active {
+  background: rgba(192, 132, 252, 0.1);
+  border-color: rgba(192, 132, 252, 0.3);
+  color: #e9d5ff;
+}
+
+.advanced-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.advanced-toggle-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.advanced-toggle-btn:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.advanced-toggle-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.advanced-hint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .add-epic-form {

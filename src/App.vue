@@ -5,6 +5,7 @@ import ModuleRerollPanel from '@/components/ModuleRerollPanel.vue'
 import ModuleSelector from '@/components/ModuleSelector.vue'
 import OptimizerPanel from '@/components/OptimizerPanel.vue'
 import ReachabilityPanel from '@/components/ReachabilityPanel.vue'
+import RemoteSaveModal from '@/components/RemoteSaveModal.vue'
 import SaveHeader from '@/components/SaveHeader.vue'
 import UpdateVerifierPanel from '@/components/UpdateVerifierPanel.vue'
 import UpgradeRoiPanel from '@/components/UpgradeRoiPanel.vue'
@@ -22,6 +23,16 @@ import {
   runPathOptimization,
   saveRuleOverrides,
 } from '@/utils/optimizer'
+import {
+  RemoteSaveError,
+  clearRemoteSaveToken,
+  decryptRemoteTokenWithPasscode,
+  fetchRemotePlayerInfo,
+  hasEncryptedRemoteToken,
+  loadRemoteSaveConfig,
+  saveRemoteSaveConfig,
+  type RemoteSaveConfig,
+} from '@/utils/remoteSave'
 import { parseSaveFile } from '@/utils/tds1'
 
 const activeTab = ref<'module' | 'reroll' | 'upgrade'>('module')
@@ -36,22 +47,35 @@ const rarePity = ref(0)
 const versionNumber = ref<number | null>(null)
 const fiveStarIndexes = ref<number[]>([])
 const baselineBanOn = ref(false)
+const baselineBanner = ref<'standard' | 'pickup'>('standard')
 const budget = ref(6000)
 const optMode = ref<OptMode>('target_first')
 const selectedModules = ref<Set<string>>(new Set())
 const saveInfo = ref<ParsedSaveInfo | null>(null)
 const ruleOverrides = ref<PullRuleOverrides>(loadRuleOverrides())
+const remoteConfig = ref<RemoteSaveConfig>(loadRemoteSaveConfig())
+const isFetchingRemote = ref(false)
+const showRemoteModal = ref(false)
+const remoteModalError = ref('')
+const lastSyncedAt = ref<string | null>(null)
 const isDragging = ref(false)
 const toasts = ref<ToastMessage[]>([])
 
 const isLoaded = computed(() => saveInfo.value !== null && seed.value.length > 0)
+const hasRemoteToken = computed(() => remoteConfig.value.token.trim().length > 0)
+const encryptedRemoteTokenConfigured = hasEncryptedRemoteToken()
 
 const allEpicModules = computed(() => getAllEpicModules(ruleOverrides.value))
 
+const hasPickupBanner = computed(
+  () => ruleOverrides.value.featuredIndexes.length > 0 && ruleOverrides.value.featuredPct > 0,
+)
+
 const activeBannerLabel = computed(() => {
   const r = ruleOverrides.value
-  if (r.featuredIndexes.length > 0 && r.featuredPct > 0) {
-    return `픽업 배너 (${r.featuredPct}%)`
+  if (hasPickupBanner.value) {
+    const total = Math.min(100, Math.round(r.featuredIndexes.length * r.featuredPct * 10) / 10)
+    return `픽업 배너 (${r.featuredIndexes.length}종 · 합계 ${total}%)`
   }
   return '표준 배너'
 })
@@ -65,9 +89,25 @@ const engineCtx = computed(() => ({
   rules: ruleOverrides.value,
 }))
 
+const standardEngineCtx = computed(() => ({
+  ...engineCtx.value,
+  rules: {
+    ...ruleOverrides.value,
+    featuredIndexes: [],
+    featuredPct: 0,
+  },
+}))
+
 function handleRuleOverridesUpdate(next: PullRuleOverrides) {
+  const prevHadPickup = hasPickupBanner.value
   ruleOverrides.value = next
   saveRuleOverrides(next)
+  const nextHasPickup = next.featuredIndexes.length > 0 && next.featuredPct > 0
+  if (!nextHasPickup) {
+    baselineBanner.value = 'standard'
+  } else if (!prevHadPickup && nextHasPickup) {
+    baselineBanner.value = 'pickup'
+  }
   const validIds = new Set(getAllEpicModules(next).map((m) => m.id))
   const pruned = new Set(Array.from(selectedModules.value).filter((id) => validIds.has(id)))
   if (pruned.size !== selectedModules.value.size) {
@@ -97,7 +137,11 @@ function showToast(message: string, type: ToastMessage['type'] = 'info') {
 const baselineEpics = computed(() => {
   if (!isLoaded.value) return []
   const count = Math.max(1, Math.floor(budget.value / 20))
-  return computeBaseline(engineCtx.value, count, baselineBanOn.value)
+  const ctx =
+    hasPickupBanner.value && baselineBanner.value === 'pickup'
+      ? engineCtx.value
+      : standardEngineCtx.value
+  return computeBaseline(ctx, count, baselineBanOn.value)
 })
 
 const optResult = computed(() => {
@@ -136,13 +180,34 @@ async function handleLoginSubmit() {
     return
   }
   isVerifyingPasscode.value = true
+  const rawPasscode = passcodeInput.value
   try {
-    const ok = await verifyAndSavePasscode(passcodeInput.value)
+    const ok = await verifyAndSavePasscode(rawPasscode)
     if (ok) {
       isAuthenticated.value = true
       passcodeInput.value = ''
       loginError.value = ''
-      showToast('로그인되었습니다. 이제 playerInfo.dat 파일을 선택할 수 있습니다.', 'success')
+
+      if (encryptedRemoteTokenConfigured) {
+        const dec = await decryptRemoteTokenWithPasscode(rawPasscode)
+        if (dec.ok) {
+          remoteConfig.value = saveRemoteSaveConfig({
+            ...remoteConfig.value,
+            token: dec.token,
+          })
+        } else if (dec.reason === 'no_subtle') {
+          showToast('보안 컨텍스트(HTTPS 또는 localhost)가 아니어서 암호화된 토큰을 복호화할 수 없습니다.', 'warn')
+        } else if (dec.reason === 'decrypt_failed') {
+          showToast('암호화된 서버 토큰 복호화에 실패했습니다. 암호화 시 입력한 패스코드가 로그인 패스코드와 같은지 확인해 주세요.', 'warn')
+        }
+      }
+
+      if (remoteConfig.value.autoLoad && hasRemoteToken.value) {
+        showToast('로그인되었습니다. 서버에서 최신 세이브를 불러오는 중...', 'info')
+        void fetchFromRemoteServer({ auto: true })
+      } else {
+        showToast('로그인되었습니다. 이제 playerInfo.dat 파일을 선택하거나 서버를 연동할 수 있습니다.', 'success')
+      }
     } else {
       loginError.value = '패스코드가 올바르지 않습니다.'
     }
@@ -153,6 +218,9 @@ async function handleLoginSubmit() {
 
 function handleLogout() {
   clearAuthSession()
+  if (encryptedRemoteTokenConfigured) {
+    remoteConfig.value = clearRemoteSaveToken()
+  }
   isAuthenticated.value = false
   saveInfo.value = null
   seed.value = ''
@@ -162,7 +230,85 @@ function handleLogout() {
   fiveStarIndexes.value = []
   passcodeInput.value = ''
   loginError.value = ''
+  lastSyncedAt.value = null
+  showRemoteModal.value = false
+  remoteModalError.value = ''
   showToast('로그아웃되었습니다.', 'info')
+}
+
+function formatSyncTime(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, '0')
+  const mm = String(date.getMinutes()).padStart(2, '0')
+  const ss = String(date.getSeconds()).padStart(2, '0')
+  return `${hh}:${mm}:${ss}`
+}
+
+async function fetchFromRemoteServer(options?: {
+  openModalOnMissingToken?: boolean
+  closeModalOnSuccess?: boolean
+  auto?: boolean
+}) {
+  if (!isAuthenticated.value) {
+    showToast('로그인한 사용자만 서버에서 세이브를 불러올 수 있습니다.', 'warn')
+    return
+  }
+  if (!hasRemoteToken.value) {
+    if (options?.openModalOnMissingToken) {
+      remoteModalError.value = ''
+      showRemoteModal.value = true
+    }
+    return
+  }
+  if (isFetchingRemote.value) return
+
+  isFetchingRemote.value = true
+  remoteModalError.value = ''
+  try {
+    const file = await fetchRemotePlayerInfo(remoteConfig.value)
+    const parsed = await parseSaveFile(file)
+    lastSyncedAt.value = formatSyncTime(new Date())
+    applyParsedSave(
+      parsed,
+      options?.auto
+        ? '서버에서 최신 playerInfo.dat를 자동으로 불러왔습니다.'
+        : '서버에서 최신 playerInfo.dat를 불러왔습니다.',
+    )
+    if (options?.closeModalOnSuccess) {
+      showRemoteModal.value = false
+    }
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : '서버에서 playerInfo.dat를 불러오지 못했습니다.'
+    remoteModalError.value = message
+    showToast(message, 'warn')
+    if (err instanceof RemoteSaveError && err.code === 'unauthorized') {
+      showRemoteModal.value = true
+    }
+  } finally {
+    isFetchingRemote.value = false
+  }
+}
+
+function openRemoteSettings() {
+  remoteModalError.value = ''
+  showRemoteModal.value = true
+}
+
+function handleSaveRemoteConfig(next: RemoteSaveConfig, fetchNow: boolean) {
+  remoteConfig.value = saveRemoteSaveConfig(next)
+  remoteModalError.value = ''
+  if (fetchNow) {
+    void fetchFromRemoteServer({ closeModalOnSuccess: true })
+  } else {
+    showRemoteModal.value = false
+    showToast('서버 연동 설정이 저장되었습니다.', 'success')
+  }
+}
+
+function handleClearRemoteToken() {
+  remoteConfig.value = clearRemoteSaveToken()
+  remoteModalError.value = ''
+  showToast('저장된 인증 토큰을 삭제했습니다.', 'info')
 }
 
 async function handleFileUpload(file: File) {
@@ -172,6 +318,7 @@ async function handleFileUpload(file: File) {
   }
   try {
     const parsed = await parseSaveFile(file)
+    lastSyncedAt.value = null
     applyParsedSave(
       parsed,
       parsed.hasRealRngState
@@ -245,6 +392,9 @@ function onDrop(e: DragEvent) {
 onMounted(() => {
   void isStoredSessionValid().then((valid) => {
     isAuthenticated.value = valid
+    if (valid && remoteConfig.value.autoLoad && hasRemoteToken.value) {
+      void fetchFromRemoteServer({ auto: true })
+    }
   })
   window.addEventListener('dragenter', onDragEnter)
   window.addEventListener('dragover', onDragOver)
@@ -273,8 +423,24 @@ onUnmounted(() => {
     <SaveHeader
       :save-info="saveInfo"
       :is-authenticated="isAuthenticated"
+      :has-remote-token="hasRemoteToken"
+      :is-fetching-remote="isFetchingRemote"
+      :last-synced-at="lastSyncedAt"
       @upload="handleFileUpload"
       @logout="handleLogout"
+      @fetch-remote="fetchFromRemoteServer({ openModalOnMissingToken: true })"
+      @open-remote-settings="openRemoteSettings"
+    />
+
+    <RemoteSaveModal
+      :open="showRemoteModal"
+      :config="remoteConfig"
+      :is-fetching="isFetchingRemote"
+      :has-encrypted-token="encryptedRemoteTokenConfigured"
+      :error-message="remoteModalError"
+      @close="showRemoteModal = false"
+      @save="handleSaveRemoteConfig"
+      @clear-token="handleClearRemoteToken"
     />
 
     <section v-if="!isLoaded || !optResult" class="card-surface empty-landing">
@@ -289,8 +455,30 @@ onUnmounted(() => {
       </div>
       <h2 class="empty-title">playerInfo.dat 파일을 올려주세요</h2>
       <template v-if="isAuthenticated">
-        <p class="empty-desc">파일을 선택하거나 화면 어디든 드래그해서 놓으세요.</p>
-        <label for="file-upload" class="empty-upload-btn">파일 선택하기</label>
+        <p class="empty-desc">
+          {{
+            isFetchingRemote
+              ? '서버에서 최신 playerInfo.dat를 자동으로 불러오는 중입니다...'
+              : '서버에서 바로 불러오거나 파일을 선택/드래그해서 놓으세요.'
+          }}
+        </p>
+        <div class="empty-actions">
+          <button
+            type="button"
+            class="empty-remote-btn"
+            :disabled="isFetchingRemote"
+            @click="fetchFromRemoteServer({ openModalOnMissingToken: true })"
+          >
+            {{
+              isFetchingRemote
+                ? '서버에서 불러오는 중...'
+                : hasRemoteToken
+                  ? '서버에서 바로 불러오기'
+                  : '서버 자동 연동 설정'
+            }}
+          </button>
+          <label for="file-upload" class="empty-upload-btn">파일 선택하기</label>
+        </div>
       </template>
       <template v-else>
         <p class="empty-desc">
@@ -352,8 +540,11 @@ onUnmounted(() => {
           :save-info="saveInfo"
           :engine-ctx="engineCtx"
           :rules="ruleOverrides"
+          :remote-config="remoteConfig"
+          :has-remote-token="hasRemoteToken"
           @update:rules="handleRuleOverridesUpdate"
           @apply-after-save="(s) => applyParsedSave(s, '뽑기 후 세이브를 현재 세이브로 교체했습니다.')"
+          @open-remote-settings="openRemoteSettings"
           @notify="(msg, type) => showToast(msg, type)"
         />
 
@@ -361,8 +552,10 @@ onUnmounted(() => {
           <BaselinePanel
             v-model:preview-gems="budget"
             v-model:ban-on="baselineBanOn"
+            v-model:banner-view="baselineBanner"
             :epics="baselineEpics"
             :selected-modules="selectedModules"
+            :has-pickup-banner="hasPickupBanner"
             :banner-label="activeBannerLabel"
             :epic-pool-count="allEpicModules.length"
           />
@@ -481,8 +674,38 @@ onUnmounted(() => {
   color: #ffffff;
 }
 
-.empty-upload-btn {
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   margin-top: 6px;
+}
+
+.empty-remote-btn {
+  padding: 10px 20px;
+  border-radius: 12px;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.empty-remote-btn:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.28);
+  color: #a7f3d0;
+}
+
+.empty-remote-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.empty-upload-btn {
   padding: 10px 20px;
   border-radius: 12px;
   background: #4f46e5;

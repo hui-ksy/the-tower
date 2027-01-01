@@ -4,11 +4,16 @@ import type { ParsedSaveInfo } from '@/types/module'
 defineProps<{
   saveInfo: ParsedSaveInfo | null
   isAuthenticated: boolean
+  hasRemoteToken: boolean
+  isFetchingRemote: boolean
+  lastSyncedAt: string | null
 }>()
 
 const emit = defineEmits<{
   upload: [file: File]
   logout: []
+  'fetch-remote': []
+  'open-remote-settings': []
 }>()
 
 function onFileChange(event: Event) {
@@ -45,10 +50,46 @@ function onFileChange(event: Event) {
           >
             {{ isAuthenticated ? '인증됨' : '잠금됨' }}
           </span>
+          <span v-if="lastSyncedAt" class="status-pill status-pill-sync">
+            서버 동기화 {{ lastSyncedAt }}
+          </span>
         </div>
       </div>
 
       <div class="header-actions">
+        <button
+          v-if="isAuthenticated"
+          type="button"
+          class="remote-btn"
+          :disabled="isFetchingRemote"
+          @click="emit('fetch-remote')"
+        >
+          <svg
+            class="icon"
+            :class="{ 'icon-spin': isFetchingRemote }"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            viewBox="0 0 24 24"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+            />
+          </svg>
+          {{ isFetchingRemote ? '불러오는 중...' : '서버에서 불러오기' }}
+        </button>
+        <button
+          v-if="isAuthenticated"
+          type="button"
+          class="auth-btn auth-btn-settings"
+          :title="hasRemoteToken ? '서버 연동 설정 (토큰 저장됨)' : '서버 연동 설정'"
+          @click="emit('open-remote-settings')"
+        >
+          <span class="token-dot" :class="hasRemoteToken ? 'token-dot-on' : 'token-dot-off'"></span>
+          서버 설정
+        </button>
         <label v-if="isAuthenticated && saveInfo" for="file-upload" class="upload-btn">
           <svg class="icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path
@@ -154,6 +195,12 @@ function onFileChange(event: Event) {
   border-color: rgba(245, 158, 11, 0.38);
 }
 
+.status-pill-sync {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.34);
+}
+
 .header-actions {
   display: flex;
   align-items: center;
@@ -184,6 +231,69 @@ function onFileChange(event: Event) {
 .auth-btn-logout:hover {
   background: rgba(51, 65, 85, 0.9);
   color: #ffffff;
+}
+
+.auth-btn-settings {
+  background: rgba(30, 41, 59, 0.85);
+  color: #e2e8f0;
+  border: 1px solid rgba(100, 116, 139, 0.35);
+}
+
+.auth-btn-settings:hover {
+  background: rgba(51, 65, 85, 0.9);
+  color: #ffffff;
+}
+
+.remote-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.remote-btn:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.25);
+  color: #a7f3d0;
+}
+
+.remote-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.token-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.token-dot-on {
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
+}
+
+.token-dot-off {
+  background: #64748b;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.icon-spin {
+  animation: spin 0.9s linear infinite;
 }
 
 .upload-btn {

@@ -180,11 +180,11 @@ const visibleSubstats = computed(() => {
 
 const hiddenSubstats = computed(() => {
   const mod = selectedModule.value
-  if (!mod) return []
+  if (!mod || !props.reroll.isV30) return []
   const out: { slotNum: number; raw: number; decoded: ReturnType<typeof decodeModuleEffectByInfoIndex> }[] = []
   for (let i = unlockedSlots.value; i < mod.effects.length; i++) {
     const raw = Number(mod.effects[i] || 0)
-    if (raw > 0) {
+    if (raw > 0 && mod.effectLocked[i]) {
       out.push({
         slotNum: i + 1,
         raw,
@@ -243,7 +243,7 @@ const targetWarnings = computed<string[]>(() => {
     .map((t) => t.name)
   if (hiddenConflicts.length) {
     warns.push(
-      `미해금 슬롯에 동일 옵션(${hiddenConflicts.join(', ')})이 있어 새로 등장할 수 없습니다.`,
+      `미해금 슬롯에 잠긴 동일 옵션(${hiddenConflicts.join(', ')})이 있어 새로 등장할 수 없습니다.`,
     )
   }
   const impossible = targets.value
@@ -765,7 +765,7 @@ function formatSearchModeLabel(mode: RerollOptResult['searchMode']): string {
         </div>
 
         <div v-if="hiddenSubstats.length > 0" class="hidden-substats-note">
-          <span class="hidden-label">미해금 슬롯 보유 옵션 (중복 등장 제외):</span>
+          <span class="hidden-label">미해금 슬롯에 잠긴 옵션 (중복 등장 제외):</span>
           <span v-for="h in hiddenSubstats" :key="h.slotNum" class="hidden-chip">
             {{ h.slotNum }}번
             <template v-if="h.decoded">
@@ -973,7 +973,7 @@ function formatSearchModeLabel(mode: RerollOptResult['searchMode']): string {
             >
               {{ name }}
               <span v-if="targetNameSet.has(name)" class="pill-tag">목표</span>
-              <span v-else-if="hiddenOptionNames.includes(name)" class="pill-tag">미해금</span>
+              <span v-else-if="hiddenOptionNames.includes(name)" class="pill-tag">미해금 잠김</span>
             </button>
           </div>
         </div>
