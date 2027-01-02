@@ -208,6 +208,7 @@ export interface BattleHistoryEntry {
   source: 'save' | 'paste'
   note?: string
   details?: BattleRunDetails
+  rawStats?: Record<string, number>
 }
 
 export interface TournamentRecordEntry {

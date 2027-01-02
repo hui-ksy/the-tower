@@ -68,10 +68,44 @@ function resetToSave(): void {
   pkgLabLvOverride.value = null
 }
 
-function adjustPkgLabLv(delta: number): void {
-  const next = Math.max(0, Math.min(20, effectivePkgLabLv.value + delta))
-  pkgLabLvOverride.value = next === detected.value.labPkgLv ? null : next
+function setPkgLabLv(nextLv: number): void {
+  const clamped = Math.max(0, Math.min(20, Math.floor(nextLv)))
+  pkgLabLvOverride.value = clamped === detected.value.labPkgLv ? null : clamped
   recomputePkgChance()
+}
+
+function adjustPkgLabLv(delta: number): void {
+  setPkgLabLv(effectivePkgLabLv.value + delta)
+}
+
+function selectInputText(event: FocusEvent): void {
+  ;(event.target as HTMLInputElement | null)?.select()
+}
+
+function onLabLevelInput(event: Event, maxLv: number, apply: (lv: number) => void): void {
+  const raw = (event.target as HTMLInputElement).value.trim()
+  if (raw === '') return
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed)) return
+  apply(Math.max(0, Math.min(maxLv, Math.floor(parsed))))
+}
+
+function onLabLevelCommit(
+  event: Event,
+  currentLv: number,
+  maxLv: number,
+  apply: (lv: number) => void,
+): void {
+  const el = event.target as HTMLInputElement
+  const raw = el.value.trim()
+  const parsed = raw === '' ? Number.NaN : Number(raw)
+  if (!Number.isFinite(parsed)) {
+    el.value = String(currentLv)
+    return
+  }
+  const clamped = Math.max(0, Math.min(maxLv, Math.floor(parsed)))
+  apply(clamped)
+  el.value = String(clamped)
 }
 
 function onGenPkgSubstatChange(event: Event): void {
@@ -203,12 +237,18 @@ function adjustUwCdLv(uwId: number, delta: number): void {
   cur.cdLvDelta = nextLv - row.baseCdLv
 }
 
-function adjustUwLabDur(uwId: number, delta: number): void {
+function setUwLabDur(uwId: number, nextLv: number): void {
   const cur = uwAdjustments.value[uwId]
   const row = uwRows.value.find((u) => u.meta.id === uwId)
   if (!cur || !row || row.maxLabDurLv <= 0) return
-  const nextLv = Math.max(0, Math.min(row.maxLabDurLv, row.labDurLv + delta))
-  cur.labDurDelta = nextLv - row.baseLabDurLv
+  const clamped = Math.max(0, Math.min(row.maxLabDurLv, Math.floor(nextLv)))
+  cur.labDurDelta = clamped - row.baseLabDurLv
+}
+
+function adjustUwLabDur(uwId: number, delta: number): void {
+  const row = uwRows.value.find((u) => u.meta.id === uwId)
+  if (!row) return
+  setUwLabDur(uwId, row.labDurLv + delta)
 }
 
 function toggleUwEnabled(uwId: number): void {
@@ -233,20 +273,32 @@ function adjustBotCdLv(botId: BotId, delta: number): void {
   cur.cdLvDelta = nextLv - row.baseCdLv
 }
 
-function adjustBotLabDur(botId: BotId, delta: number): void {
+function setBotLabDur(botId: BotId, nextLv: number): void {
   const cur = botAdjustments.value[botId]
   const row = botRows.value.find((b) => b.meta.id === botId)
   if (!cur || !row || row.maxLabDurLv <= 0) return
-  const nextLv = Math.max(0, Math.min(row.maxLabDurLv, row.labDurLv + delta))
-  cur.labDurDelta = nextLv - row.baseLabDurLv
+  const clamped = Math.max(0, Math.min(row.maxLabDurLv, Math.floor(nextLv)))
+  cur.labDurDelta = clamped - row.baseLabDurLv
 }
 
-function adjustBotLabCd(botId: BotId, delta: number): void {
+function adjustBotLabDur(botId: BotId, delta: number): void {
+  const row = botRows.value.find((b) => b.meta.id === botId)
+  if (!row) return
+  setBotLabDur(botId, row.labDurLv + delta)
+}
+
+function setBotLabCd(botId: BotId, nextLv: number): void {
   const cur = botAdjustments.value[botId]
   const row = botRows.value.find((b) => b.meta.id === botId)
   if (!cur || !row) return
-  const nextLv = Math.max(0, Math.min(row.maxLabCdLv, row.labCdLv + delta))
-  cur.labCdDelta = nextLv - row.baseLabCdLv
+  const clamped = Math.max(0, Math.min(row.maxLabCdLv, Math.floor(nextLv)))
+  cur.labCdDelta = clamped - row.baseLabCdLv
+}
+
+function adjustBotLabCd(botId: BotId, delta: number): void {
+  const row = botRows.value.find((b) => b.meta.id === botId)
+  if (!row) return
+  setBotLabCd(botId, row.labCdLv + delta)
 }
 
 function toggleBotEnabled(botId: BotId): void {
@@ -519,8 +571,32 @@ const GRADE_INDICES: readonly UniqueGradeIndex[] = [0, 1, 2, 3]
                 >
                   -
                 </button>
-                <span class="lv-tag mono">
-                  {{ effectivePkgLabLv >= 20 ? 'MAX' : `Lv.${effectivePkgLabLv}/20` }}
+                <span class="lab-input-wrap">
+                  <input
+                    type="number"
+                    min="0"
+                    max="20"
+                    step="1"
+                    class="lab-lv-input lab-lv-input-xs mono"
+                    :class="{ 'is-max': effectivePkgLabLv >= 20 }"
+                    :value="effectivePkgLabLv"
+                    :disabled="!params.gcompEnabled"
+                    aria-label="패키지 연구 레벨"
+                    @focus="selectInputText"
+                    @input="onLabLevelInput($event, 20, setPkgLabLv)"
+                    @change="onLabLevelCommit($event, effectivePkgLabLv, 20, setPkgLabLv)"
+                    @blur="onLabLevelCommit($event, effectivePkgLabLv, 20, setPkgLabLv)"
+                    @keydown.enter="($event.target as HTMLInputElement).blur()"
+                  />
+                  <button
+                    type="button"
+                    class="lab-max-btn mono"
+                    :disabled="!params.gcompEnabled || effectivePkgLabLv >= 20"
+                    title="클릭 시 MAX(20) 적용"
+                    @click="setPkgLabLv(20)"
+                  >
+                    /20
+                  </button>
                 </span>
                 <button
                   type="button"
@@ -705,12 +781,7 @@ const GRADE_INDICES: readonly UniqueGradeIndex[] = [0, 1, 2, 3]
             </div>
 
             <div v-if="row.maxLabDurLv > 0" class="adj-group">
-              <span class="adj-label">
-                연구
-                <span class="lv-tag mono">
-                  {{ row.labDurLv >= row.maxLabDurLv ? 'MAX' : `Lv.${row.labDurLv}/${row.maxLabDurLv}` }}
-                </span>
-              </span>
+              <span class="adj-label">연구</span>
               <button
                 type="button"
                 class="adj-btn mono"
@@ -719,6 +790,32 @@ const GRADE_INDICES: readonly UniqueGradeIndex[] = [0, 1, 2, 3]
               >
                 -
               </button>
+              <span class="lab-input-wrap">
+                <input
+                  type="number"
+                  min="0"
+                  :max="row.maxLabDurLv"
+                  step="1"
+                  class="lab-lv-input mono"
+                  :class="{ 'is-max': row.labDurLv >= row.maxLabDurLv }"
+                  :value="row.labDurLv"
+                  :aria-label="`${row.meta.name} 연구 레벨`"
+                  @focus="selectInputText"
+                  @input="onLabLevelInput($event, row.maxLabDurLv, (lv) => setUwLabDur(row.meta.id, lv))"
+                  @change="onLabLevelCommit($event, row.labDurLv, row.maxLabDurLv, (lv) => setUwLabDur(row.meta.id, lv))"
+                  @blur="onLabLevelCommit($event, row.labDurLv, row.maxLabDurLv, (lv) => setUwLabDur(row.meta.id, lv))"
+                  @keydown.enter="($event.target as HTMLInputElement).blur()"
+                />
+                <button
+                  type="button"
+                  class="lab-max-btn mono"
+                  :disabled="row.labDurLv >= row.maxLabDurLv"
+                  :title="`클릭 시 MAX(${row.maxLabDurLv}) 적용`"
+                  @click="setUwLabDur(row.meta.id, row.maxLabDurLv)"
+                >
+                  /{{ row.maxLabDurLv }}
+                </button>
+              </span>
               <button
                 type="button"
                 class="adj-btn mono"
@@ -1003,7 +1100,32 @@ const GRADE_INDICES: readonly UniqueGradeIndex[] = [0, 1, 2, 3]
                 >
                   -
                 </button>
-                <span class="mono">{{ b.labDurLv }}/{{ b.maxLabDurLv }}</span>
+                <span class="lab-input-wrap">
+                  <input
+                    type="number"
+                    min="0"
+                    :max="b.maxLabDurLv"
+                    step="1"
+                    class="lab-lv-input lab-lv-input-xs mono"
+                    :class="{ 'is-max': b.labDurLv >= b.maxLabDurLv }"
+                    :value="b.labDurLv"
+                    :aria-label="`${b.meta.name} 지속연구 레벨`"
+                    @focus="selectInputText"
+                    @input="onLabLevelInput($event, b.maxLabDurLv, (lv) => setBotLabDur(b.meta.id, lv))"
+                    @change="onLabLevelCommit($event, b.labDurLv, b.maxLabDurLv, (lv) => setBotLabDur(b.meta.id, lv))"
+                    @blur="onLabLevelCommit($event, b.labDurLv, b.maxLabDurLv, (lv) => setBotLabDur(b.meta.id, lv))"
+                    @keydown.enter="($event.target as HTMLInputElement).blur()"
+                  />
+                  <button
+                    type="button"
+                    class="lab-max-btn mono"
+                    :disabled="b.labDurLv >= b.maxLabDurLv"
+                    :title="`클릭 시 MAX(${b.maxLabDurLv}) 적용`"
+                    @click="setBotLabDur(b.meta.id, b.maxLabDurLv)"
+                  >
+                    /{{ b.maxLabDurLv }}
+                  </button>
+                </span>
                 <button
                   type="button"
                   class="adj-btn-xs mono"
@@ -1023,7 +1145,32 @@ const GRADE_INDICES: readonly UniqueGradeIndex[] = [0, 1, 2, 3]
                 >
                   -
                 </button>
-                <span class="mono">{{ b.labCdLv }}/{{ b.maxLabCdLv }}</span>
+                <span class="lab-input-wrap">
+                  <input
+                    type="number"
+                    min="0"
+                    :max="b.maxLabCdLv"
+                    step="1"
+                    class="lab-lv-input lab-lv-input-xs mono"
+                    :class="{ 'is-max': b.labCdLv >= b.maxLabCdLv }"
+                    :value="b.labCdLv"
+                    :aria-label="`${b.meta.name} 쿨연구 레벨`"
+                    @focus="selectInputText"
+                    @input="onLabLevelInput($event, b.maxLabCdLv, (lv) => setBotLabCd(b.meta.id, lv))"
+                    @change="onLabLevelCommit($event, b.labCdLv, b.maxLabCdLv, (lv) => setBotLabCd(b.meta.id, lv))"
+                    @blur="onLabLevelCommit($event, b.labCdLv, b.maxLabCdLv, (lv) => setBotLabCd(b.meta.id, lv))"
+                    @keydown.enter="($event.target as HTMLInputElement).blur()"
+                  />
+                  <button
+                    type="button"
+                    class="lab-max-btn mono"
+                    :disabled="b.labCdLv >= b.maxLabCdLv"
+                    :title="`클릭 시 MAX(${b.maxLabCdLv}) 적용`"
+                    @click="setBotLabCd(b.meta.id, b.maxLabCdLv)"
+                  >
+                    /{{ b.maxLabCdLv }}
+                  </button>
+                </span>
                 <button
                   type="button"
                   class="adj-btn-xs mono"
@@ -1305,6 +1452,75 @@ const GRADE_INDICES: readonly UniqueGradeIndex[] = [0, 1, 2, 3]
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+.lab-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.lab-lv-input {
+  width: 38px;
+  height: 23px;
+  padding: 0 4px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: rgba(15, 23, 42, 0.85);
+  color: #f8fafc;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-align: center;
+  outline: none;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.lab-lv-input::-webkit-inner-spin-button,
+.lab-lv-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.lab-lv-input-xs {
+  width: 34px;
+  height: 21px;
+  font-size: 0.68rem;
+}
+
+.lab-lv-input:focus {
+  border-color: var(--accent);
+  background: rgba(15, 23, 42, 1);
+}
+
+.lab-lv-input.is-max {
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.lab-lv-input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lab-max-btn {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  cursor: pointer;
+  transition: color 0.12s;
+}
+
+.lab-max-btn:hover:not(:disabled) {
+  color: #fde68a;
+  text-decoration: underline;
+}
+
+.lab-max-btn:disabled {
+  cursor: default;
+  opacity: 0.65;
 }
 
 .bot-lab-adj-row {

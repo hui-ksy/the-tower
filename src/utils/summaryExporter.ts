@@ -21,6 +21,7 @@ import {
   mergeBattleHistory,
   mergeTournamentRecords,
 } from '@/utils/battleReport'
+import { formatBattleReportMarkdownLines } from '@/utils/battleReportTemplate'
 import {
   buildTimelineRows,
   computeBotRows,
@@ -458,19 +459,44 @@ function buildStatsBlock(saveInfo: ParsedSaveInfo): SectionBlock {
   }
 }
 
+const LAB_BOOST_CELLS_PER_HOUR: Record<number, number> = {
+  1: 0,
+  1.5: 15,
+  2: 100,
+  3: 840,
+  4: 3360,
+  5: 11900,
+  6: 60000,
+  7: 250000,
+  8: 1000000,
+}
+
 // 2. Full Research (all 11 sections, showing all unlocked labs including Lv.0, hiding locked)
 function buildResearchBlock(saveInfo: ParsedSaveInfo): SectionBlock {
   const levels = saveInfo.progress.researchLevels
   const uwUnlocked = saveInfo.progress.uwUnlocked
   const highestWaves = saveInfo.analytics.highestWaveByTier
   const cardMasteryUnlocked = saveInfo.analytics.overview.cardMasteryUnlocked
+  const activeLabs = saveInfo.analytics.overview.activeLabs ?? []
+
+  const activeLabAbsIdxSet = new Set<number>()
+  for (const lab of activeLabs) {
+    if (lab.absIdx >= 0) activeLabAbsIdxSet.add(lab.absIdx)
+  }
+
+  const labByAbsIdx = new Map<number, { name: string; max: number }>()
+  for (const sec of OVERVIEW_TABLES.researchSections) {
+    for (const it of sec.items) {
+      labByAbsIdx.set(it.absIdx, { name: it.ko || it.name, max: it.max })
+    }
+  }
 
   let totalUnlocked = 0
   let totalMaxed = 0
   let totalAll = 0
 
   const isItemUnlocked = (it: OverviewTables['researchSections'][number]['items'][number], lv: number): boolean => {
-    if (lv > 0) return true
+    if (lv > 0 || activeLabAbsIdxSet.has(it.absIdx)) return true
     if (it.reqUw !== undefined && !uwUnlocked[it.reqUw]) return false
     if (it.reqMasteryCardId !== undefined && !cardMasteryUnlocked[it.reqMasteryCardId]) return false
     if (it.reqTier !== undefined && it.reqWave !== undefined) {
@@ -489,7 +515,13 @@ function buildResearchBlock(saveInfo: ParsedSaveInfo): SectionBlock {
           const unlocked = isItemUnlocked(it, lv)
           if (unlocked) totalUnlocked++
           if (lv >= it.max && it.max > 0) totalMaxed++
-          return { ...it, lv, unlocked, isMax: lv >= it.max && it.max > 0 }
+          return {
+            ...it,
+            lv,
+            unlocked,
+            isMax: lv >= it.max && it.max > 0,
+            isActive: activeLabAbsIdxSet.has(it.absIdx),
+          }
         })
         .filter((it) => it.unlocked)
       return { titleKo: sec.titleKo, items }
@@ -500,7 +532,15 @@ function buildResearchBlock(saveInfo: ParsedSaveInfo): SectionBlock {
   const rowH = 22
   const secHeaderH = 22
   const secGap = 10
-  let contentH = 0
+
+  const activeCols = 5
+  const activeCardH = 62
+  const activeRowGap = 8
+  const activeRows = activeLabs.length > 0 ? Math.ceil(activeLabs.length / activeCols) : 0
+  const activeBlockH =
+    activeLabs.length > 0 ? secHeaderH + activeRows * activeCardH + Math.max(0, activeRows - 1) * activeRowGap + 12 : 0
+
+  let contentH = activeBlockH
   for (const s of sections) {
     contentH += secHeaderH + Math.ceil(s.items.length / cols) * rowH + secGap
   }
@@ -510,24 +550,129 @@ function buildResearchBlock(saveInfo: ParsedSaveInfo): SectionBlock {
     height: h,
     draw(ctx, y) {
       drawRoundRect(ctx, PAD, y, INNER_W, h, 14, '#0f172a', 'rgba(148,163,184,0.18)')
+      const runningCount = activeLabs.filter((l) => l.absIdx >= 0).length
       drawSectionHeader(
         ctx,
         y,
         `연구 전체 (해금 ${totalUnlocked}종 · 마스터 ${totalMaxed}종 / 전체 ${totalAll}종)`,
-        `미해금 숨김 · Lv.0 포함`,
+        runningCount > 0 ? `진행 중 ${runningCount}슬롯 · 미해금 숨김 · Lv.0 포함` : `미해금 숨김 · Lv.0 포함`,
         '#fde68a',
       )
 
-      if (sections.length === 0) {
+      if (sections.length === 0 && activeLabs.length === 0) {
         ctx.font = `500 12px ${FONT_SANS}`
         ctx.fillStyle = '#64748b'
         ctx.fillText('표시할 연구 데이터가 없습니다.', PAD + 16, y + 66)
         return
       }
 
+      let curY = y + 42
+
+      if (activeLabs.length > 0) {
+        const nowMs = Date.now()
+        let dailyCellCost = 0
+        for (const lab of activeLabs) {
+          dailyCellCost += (LAB_BOOST_CELLS_PER_HOUR[lab.speed] ?? 0) * 24
+        }
+
+        ctx.font = `700 11.5px ${FONT_SANS}`
+        ctx.fillStyle = '#6ee7b7'
+        const activeSubTitle =
+          runningCount === activeLabs.length
+            ? `현재 진행 중인 연구 (${activeLabs.length}슬롯)`
+            : `현재 진행 중인 연구 (${runningCount}/${activeLabs.length}슬롯)`
+        ctx.fillText(activeSubTitle, PAD + 16, curY + 14)
+
+        if (dailyCellCost > 0) {
+          ctx.font = `600 10.5px ${FONT_MONO}`
+          ctx.fillStyle = '#fde68a'
+          ctx.textAlign = 'right'
+          ctx.fillText(`가속 소모 ${formatCompactNumber(dailyCellCost)} 셀/일`, PAD + INNER_W - 16, curY + 14)
+          ctx.textAlign = 'left'
+        }
+        curY += secHeaderH
+
+        const activeGap = 8
+        const aw = (INNER_W - 32 - activeGap * (activeCols - 1)) / activeCols
+        activeLabs.forEach((lab, idx) => {
+          const r = Math.floor(idx / activeCols)
+          const c = idx % activeCols
+          const ax = PAD + 16 + c * (aw + activeGap)
+          const ay = curY + r * (activeCardH + activeRowGap)
+          const isRunning = lab.absIdx >= 0
+          const meta = isRunning ? labByAbsIdx.get(lab.absIdx) : undefined
+          const curLv = isRunning ? Math.max(0, Math.floor(Number(levels[lab.absIdx] ?? 0))) : 0
+          const name = meta?.name ?? (isRunning ? `연구 #${lab.absIdx}` : '대기 중')
+          const lvTxt = !isRunning
+            ? '-'
+            : meta?.max && curLv >= meta.max
+              ? `MAX (${meta.max})`
+              : `Lv.${curLv} → ${curLv + 1}${meta?.max ? `/${meta.max}` : ''}`
+          const remLabSec = lab.completeDateMs > nowMs ? Math.round((lab.completeDateMs - nowMs) / 1000) : 0
+          const pctRaw = lab.percentComplete > 0 ? (lab.percentComplete <= 1 ? lab.percentComplete * 100 : lab.percentComplete) : 0
+          const pctClamped = Math.max(0, Math.min(100, pctRaw))
+          const pctTxt = pctClamped > 0 ? `${pctClamped.toFixed(1)}%` : ''
+          const remTxt = remLabSec > 0 ? `${formatDuration(remLabSec)}${pctTxt ? ` (${pctTxt})` : ''}` : pctTxt || '-'
+
+          drawRoundRect(
+            ctx,
+            ax,
+            ay,
+            aw,
+            activeCardH,
+            7,
+            '#070b14',
+            isRunning ? 'rgba(52,211,153,0.48)' : 'rgba(148,163,184,0.16)',
+          )
+
+          // Row 1: Slot label + speed / speedup remaining
+          ctx.font = `700 10px ${FONT_SANS}`
+          ctx.fillStyle = isRunning ? '#34d399' : '#64748b'
+          ctx.fillText(`슬롯 ${lab.slot + 1}`, ax + 8, ay + 14)
+
+          const speedTxt =
+            lab.speed > 1 && lab.speedUpRemSec > 0
+              ? `×${lab.speed} · ${formatDuration(lab.speedUpRemSec)}`
+              : `×${lab.speed}`
+          ctx.font = `700 10px ${FONT_MONO}`
+          ctx.fillStyle = lab.speed > 1 ? '#fbbf24' : '#64748b'
+          ctx.textAlign = 'right'
+          ctx.fillText(fitText(ctx, speedTxt, aw - 64), ax + aw - 8, ay + 14)
+          ctx.textAlign = 'left'
+
+          // Row 2: Research name
+          ctx.font = `700 11.5px ${FONT_SANS}`
+          ctx.fillStyle = isRunning ? '#f8fafc' : '#64748b'
+          ctx.fillText(fitText(ctx, name, aw - 16), ax + 8, ay + 31)
+
+          // Row 3: Level progression + remaining time / progress
+          ctx.font = `600 10px ${FONT_MONO}`
+          ctx.fillStyle = isRunning ? '#7dd3fc' : '#475569'
+          const lvFitted = fitText(ctx, lvTxt, (aw - 22) * 0.48)
+          const lvW = ctx.measureText(lvFitted).width
+          ctx.fillText(lvFitted, ax + 8, ay + 47)
+
+          ctx.font = `500 9.5px ${FONT_MONO}`
+          ctx.fillStyle = remLabSec > 0 || pctClamped > 0 ? '#cbd5e1' : '#475569'
+          ctx.textAlign = 'right'
+          ctx.fillText(fitText(ctx, remTxt, Math.max(40, aw - 22 - lvW)), ax + aw - 8, ay + 47)
+          ctx.textAlign = 'left'
+
+          // Progress bar
+          const barX = ax + 8
+          const barY = ay + 54
+          const barW = aw - 16
+          drawRoundRect(ctx, barX, barY, barW, 3, 1.5, 'rgba(148,163,184,0.14)')
+          if (isRunning && pctClamped > 0) {
+            drawRoundRect(ctx, barX, barY, Math.max(3, (barW * pctClamped) / 100), 3, 1.5, '#34d399')
+          }
+        })
+
+        curY += activeRows * activeCardH + Math.max(0, activeRows - 1) * activeRowGap + 12
+      }
+
       const gap = 6
       const cw = (INNER_W - 32 - gap * (cols - 1)) / cols
-      let curY = y + 42
 
       for (const sec of sections) {
         ctx.font = `700 11.5px ${FONT_SANS}`
@@ -548,18 +693,20 @@ function buildResearchBlock(saveInfo: ParsedSaveInfo): SectionBlock {
             19,
             5,
             '#070b14',
-            it.isMax
-              ? 'rgba(251,191,36,0.34)'
-              : it.lv > 0
-                ? 'rgba(148,163,184,0.14)'
-                : 'rgba(148,163,184,0.07)',
+            it.isActive
+              ? 'rgba(52,211,153,0.48)'
+              : it.isMax
+                ? 'rgba(251,191,36,0.34)'
+                : it.lv > 0
+                  ? 'rgba(148,163,184,0.14)'
+                  : 'rgba(148,163,184,0.07)',
           )
-          ctx.font = `500 10.5px ${FONT_SANS}`
-          ctx.fillStyle = it.isMax ? '#fde68a' : it.lv > 0 ? '#cbd5e1' : '#64748b'
-          ctx.fillText(fitText(ctx, it.ko, cw - 60), cx + 6, cy + 13)
+          ctx.font = `${it.isActive ? 700 : 500} 10.5px ${FONT_SANS}`
+          ctx.fillStyle = it.isActive ? '#6ee7b7' : it.isMax ? '#fde68a' : it.lv > 0 ? '#cbd5e1' : '#64748b'
+          ctx.fillText(fitText(ctx, it.isActive ? `▶ ${it.ko}` : it.ko, cw - 60), cx + 6, cy + 13)
 
           ctx.font = `700 10px ${FONT_MONO}`
-          ctx.fillStyle = it.isMax ? '#fbbf24' : it.lv > 0 ? '#7dd3fc' : '#475569'
+          ctx.fillStyle = it.isActive ? '#34d399' : it.isMax ? '#fbbf24' : it.lv > 0 ? '#7dd3fc' : '#475569'
           ctx.textAlign = 'right'
           ctx.fillText(it.isMax ? `MAX` : `${it.lv}/${it.max}`, cx + cw - 6, cy + 13)
           ctx.textAlign = 'left'
@@ -2239,7 +2386,7 @@ export function buildAllInOneSummaryCanvas(
   const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
   ctx.font = `800 20px ${FONT_SANS}`
   ctx.fillStyle = '#f8fafc'
-  ctx.fillText('TowerLab by Hui · 전체 모아보기', PAD, 36)
+  ctx.fillText('TheTowerLab by Hui · 전체 모아보기', PAD, 36)
 
   ctx.font = `500 12px ${FONT_MONO}`
   ctx.fillStyle = '#94a3b8'
@@ -2429,11 +2576,16 @@ export function buildAllInOneSummaryMarkdown(
     const uwUnlocked = prog.uwUnlocked
     const highestWaves = saveInfo.analytics.highestWaveByTier
     const cardMasteryUnlocked = ov.cardMasteryUnlocked
+    const activeLabs = ov.activeLabs ?? []
+    const activeLabAbsIdxSet = new Set<number>()
+    for (const lab of activeLabs) {
+      if (lab.absIdx >= 0) activeLabAbsIdxSet.add(lab.absIdx)
+    }
     const isItemUnlocked = (
       it: OverviewTables['researchSections'][number]['items'][number],
       lv: number,
     ): boolean => {
-      if (lv > 0) return true
+      if (lv > 0 || activeLabAbsIdxSet.has(it.absIdx)) return true
       if (it.reqUw !== undefined && !uwUnlocked[it.reqUw]) return false
       if (it.reqMasteryCardId !== undefined && !cardMasteryUnlocked[it.reqMasteryCardId]) return false
       if (it.reqTier !== undefined) {
@@ -2452,18 +2604,6 @@ export function buildAllInOneSummaryMarkdown(
         labByAbsIdx.set(it.absIdx, { name: it.ko || it.name, max: it.max })
       }
     }
-    const LAB_BOOST_CELLS_PER_HOUR: Record<number, number> = {
-      1: 0,
-      1.5: 15,
-      2: 100,
-      3: 840,
-      4: 3360,
-      5: 11900,
-      6: 60000,
-      7: 250000,
-      8: 1000000,
-    }
-    const activeLabs = ov.activeLabs ?? []
     if (activeLabs.length > 0) {
       lines.push(`### 현재 진행 중인 연구 (${activeLabs.length}슬롯)`)
       lines.push(`| 슬롯 | 연구명 | 진행 레벨 | 배속 | 가속 남은시간 | 연구 남은시간 / 진행률 |`)
@@ -2474,11 +2614,18 @@ export function buildAllInOneSummaryMarkdown(
         const meta = labByAbsIdx.get(lab.absIdx)
         const curLv = lab.absIdx >= 0 ? Math.max(0, Math.floor(Number(levels[lab.absIdx] ?? 0))) : 0
         const name = meta?.name ?? (lab.absIdx >= 0 ? `연구 #${lab.absIdx}` : '대기 중')
-        const lvTxt = lab.absIdx >= 0 ? `Lv.${curLv} → ${curLv + 1}${meta?.max ? `/${meta.max}` : ''}` : '-'
+        const lvTxt =
+          lab.absIdx < 0
+            ? '-'
+            : meta?.max && curLv >= meta.max
+              ? `MAX (${meta.max})`
+              : `Lv.${curLv} → ${curLv + 1}${meta?.max ? `/${meta.max}` : ''}`
         const cph = LAB_BOOST_CELLS_PER_HOUR[lab.speed] ?? 0
         dailyCellCost += cph * 24
         const remLabSec = lab.completeDateMs > nowMs ? Math.round((lab.completeDateMs - nowMs) / 1000) : 0
-        const pctTxt = lab.percentComplete > 0 ? `${(lab.percentComplete <= 1 ? lab.percentComplete * 100 : lab.percentComplete).toFixed(1)}%` : ''
+        const pctRaw = lab.percentComplete > 0 ? (lab.percentComplete <= 1 ? lab.percentComplete * 100 : lab.percentComplete) : 0
+        const pctClamped = Math.max(0, Math.min(100, pctRaw))
+        const pctTxt = pctClamped > 0 ? `${pctClamped.toFixed(1)}%` : ''
         const remTxt = remLabSec > 0 ? `${formatDuration(remLabSec)}${pctTxt ? ` (${pctTxt})` : ''}` : pctTxt || '-'
         lines.push(
           `| 슬롯 ${lab.slot + 1} | **${name}** | ${lvTxt} | ×${lab.speed} | ${lab.speedUpRemSec > 0 ? formatDuration(lab.speedUpRemSec) : '-'} | ${remTxt} |`,
@@ -3154,37 +3301,13 @@ export function buildAllInOneSummaryMarkdown(
         )
       }
 
-      const detailedRuns = runs.filter((r) => r.details).slice(0, 10)
+      const detailedRuns = runs.filter((r) => r.rawStats || r.details).slice(0, 10)
       if (detailedRuns.length > 0) {
         lines.push('')
-        lines.push(`### 최근 파밍 런 상세 브레이크다운 (${detailedRuns.length}건)`)
+        lines.push(`### 최근 파밍 런 상세 배틀 리포트 (${detailedRuns.length}건)`)
         for (const r of detailedRuns) {
-          const d = r.details!
-          const coinParts: string[] = []
-          if ((d.coinsGoldenTower ?? 0) > 0) coinParts.push(`황타 ${formatCompactNumber(d.coinsGoldenTower!)}`)
-          if ((d.coinsBlackHole ?? 0) > 0) coinParts.push(`블홀 ${formatCompactNumber(d.coinsBlackHole!)}`)
-          if ((d.coinsDeathWave ?? 0) > 0) coinParts.push(`죽파 ${formatCompactNumber(d.coinsDeathWave!)}`)
-          if ((d.coinsSpotlight ?? 0) > 0) coinParts.push(`스라 ${formatCompactNumber(d.coinsSpotlight!)}`)
-          if ((d.coinsGoldenBot ?? 0) > 0) coinParts.push(`황금봇 ${formatCompactNumber(d.coinsGoldenBot!)}`)
-          if ((d.coinsCriticalCoin ?? 0) > 0) coinParts.push(`치명코인 ${formatCompactNumber(d.coinsCriticalCoin!)}`)
-          if ((d.coinsWaveSkip ?? 0) > 0) coinParts.push(`스킵 ${formatCompactNumber(d.coinsWaveSkip!)}`)
-          if ((d.highestCpm ?? 0) > 0) coinParts.push(`최고CPM ${formatCompactNumber(d.highestCpm!)}/m`)
-          const combatParts: string[] = []
-          if ((d.damageDealt ?? 0) > 0) combatParts.push(`총딜 ${formatCompactNumber(d.damageDealt!)}`)
-          if ((d.totalEnemies ?? 0) > 0) combatParts.push(`처치 ${formatCompactNumber(d.totalEnemies!)}`)
-          if ((d.totalElites ?? 0) > 0) combatParts.push(`엘리트 ${d.totalElites!.toLocaleString()}`)
-          if ((d.totalBoss ?? 0) > 0) combatParts.push(`보스 ${d.totalBoss!.toLocaleString()}`)
-          if ((d.wavesSkipped ?? 0) > 0) combatParts.push(`스킵 ${d.wavesSkipped!.toLocaleString()}W`)
-          if ((d.attackLevelSkips ?? 0) > 0 || (d.healthLevelSkips ?? 0) > 0) {
-            combatParts.push(`ALS ${d.attackLevelSkips ?? 0} / HLS ${d.healthLevelSkips ?? 0}`)
-          }
-          if ((d.deathDefy ?? 0) > 0) combatParts.push(`데스디파이 ${d.deathDefy}회`)
-          if ((d.gemsThisRound ?? 0) > 0) combatParts.push(`보석 +${d.gemsThisRound}`)
-          lines.push(
-            `- **T${r.tier} [${getDissonanceTypeLabel(r.dissonanceType)}] W${r.wave.toLocaleString()}** (${r.dateMs ? formatDateTime(r.dateMs) : '-'} · ${formatDuration(r.realTimeSec)})`,
-          )
-          if (coinParts.length > 0) lines.push(`  - 코인 상세: ${coinParts.join(' · ')}`)
-          if (combatParts.length > 0) lines.push(`  - 전투 통계: ${combatParts.join(' · ')}`)
+          lines.push(...formatBattleReportMarkdownLines(r))
+          lines.push('')
         }
       }
     }

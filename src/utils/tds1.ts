@@ -20,6 +20,7 @@ import {
   getModuleRarityLevelCap,
 } from '@/data/moduleOptions'
 import { hashStringToUint32 } from '@/utils/optimizer'
+import { extractBattleRawStats } from '@/utils/battleReportTemplate'
 
 // v29.1+ 암호화 저장본: "TDS1" + 버전1 + IV16 + HMAC32, 본문 AES-256-CBC -> tds1Unmask -> gzip -> .NET NRBF
 function tds1KeyPrimary(): Uint8Array {
@@ -1096,6 +1097,7 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
       }
       return 0
     }
+    const rawStats = extractBattleRawStats(it, pickLooseNum)
     battleHistory.push({
       id: `save_${dateMs}_${tier}_${wave}_${isTournament ? 1 : 0}`,
       dateMs,
@@ -1133,6 +1135,7 @@ export async function parseSaveFile(file: File): Promise<ParsedSaveInfo> {
         coinsCriticalCoin: numField('coinsFromCriticalCoin'),
         coinsWaveSkip: numField('coinsFromWaveSkip'),
       },
+      rawStats: Object.keys(rawStats).length > 0 ? rawStats : undefined,
     })
   }
   battleHistory.sort((a, b) => b.dateMs - a.dateMs || b.wave - a.wave)

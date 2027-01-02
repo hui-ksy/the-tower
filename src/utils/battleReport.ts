@@ -432,11 +432,13 @@ export function mergeBattleHistory(saveEntries: BattleHistoryEntry[]): BattleHis
     if (existingIdx !== undefined) {
       const existing = merged[existingIdx]!
       const preservedNote = existing.note ?? incoming.note
+      const preservedRawStats = incoming.rawStats ?? existing.rawStats
       merged[existingIdx] = {
         ...existing,
         ...incoming,
         id: existing.source === 'save' ? existing.id : incoming.id,
         note: preservedNote,
+        rawStats: preservedRawStats,
       }
       byId.set(merged[existingIdx]!.id, existingIdx)
       byKey.set(battleDedupKey(merged[existingIdx]!), existingIdx)
@@ -449,7 +451,11 @@ export function mergeBattleHistory(saveEntries: BattleHistoryEntry[]): BattleHis
   }
 
   const sorted = sortBattleHistory(merged).slice(0, MAX_STORED_BATTLE_RUNS)
-  writeStorage(BATTLE_HISTORY_STORAGE_KEY, sorted)
+  const MAX_STORED_RAW_STATS_RUNS = 50
+  const forStorage = sorted.map((entry, idx) =>
+    idx < MAX_STORED_RAW_STATS_RUNS || !entry.rawStats ? entry : { ...entry, rawStats: undefined },
+  )
+  writeStorage(BATTLE_HISTORY_STORAGE_KEY, forStorage)
   return sorted
 }
 
